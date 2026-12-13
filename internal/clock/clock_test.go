@@ -1,6 +1,7 @@
 package clock
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +61,84 @@ func TestFakeNowRacesWithAdvance(t *testing.T) {
 	if got := f.Now(); !got.Equal(want) {
 		t.Fatalf("Now() = %s, want %s", got, want)
 	}
+}
+
+func TestFakeAfterFiresOnlyWhenDue(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0).UTC()
+	f := NewFake(start)
+	ch := f.After(10 * time.Second)
+
+	f.Advance(9 * time.Second)
+	select {
+	case <-ch:
+		t.Fatal("After fired before its deadline")
+	default:
+	}
+
+	f.Advance(time.Second)
+	select {
+	case got := <-ch:
+		if want := start.Add(10 * time.Second); !got.Equal(want) {
+			t.Fatalf("fired with %s, want %s", got, want)
+		}
+	default:
+		t.Fatal("After did not fire at its deadline")
+	}
+}
+
+func TestFakeAfterNonPositiveFiresAtOnce(t *testing.T) {
+	f := NewFake(time.Unix(0, 0))
+	select {
+	case <-f.After(0):
+	default:
+		t.Fatal("After(0) did not fire at once")
+	}
+	if err := f.BlockUntil(canceled(), 1); err == nil {
+		t.Fatal("After(0) was counted as a waiter")
+	}
+}
+
+func TestFakeSetFiresPastWaiters(t *testing.T) {
+	start := time.Unix(0, 0)
+	f := NewFake(start)
+	a := f.After(time.Second)
+	b := f.After(time.Hour)
+	f.Set(start.Add(time.Minute))
+	select {
+	case <-a:
+	default:
+		t.Fatal("waiter due before the new time did not fire")
+	}
+	select {
+	case <-b:
+		t.Fatal("waiter due after the new time fired")
+	default:
+	}
+}
+
+func TestFakeBlockUntilWaitsForAfter(t *testing.T) {
+	f := NewFake(time.Unix(0, 0))
+	done := make(chan error, 1)
+	go func() { done <- f.BlockUntil(context.Background(), 2) }()
+
+	f.After(time.Second)
+	f.After(time.Second)
+	if err := <-done; err != nil {
+		t.Fatalf("BlockUntil: %v", err)
+	}
+}
+
+func TestFakeBlockUntilHonorsContext(t *testing.T) {
+	f := NewFake(time.Unix(0, 0))
+	if err := f.BlockUntil(canceled(), 1); err != context.Canceled {
+		t.Fatalf("BlockUntil = %v, want context.Canceled", err)
+	}
+}
+
+func canceled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }
 
 func TestSystemTracksWallClock(t *testing.T) {
