@@ -1,0 +1,224 @@
+package router
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAdminWorkersFromConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "router.json")
+	body := []byte(`{
+		"workers": [
+			{"id": "a", "url": "http://127.0.0.1:8001"},
+			{"id": "b", "url": "http://127.0.0.1:8002/"}
+		],
+		"timeouts": {"connect": "1s", "time_to_first_byte": "5s", "idle": "30s"},
+		"policy": "roundrobin"
+	}`)
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Policy != PolicyRoundRobin {
+		t.Fatalf("policy = %q", cfg.Policy)
+	}
+	wantTimeouts := Timeouts{
+		Connect:         time.Second,
+		TimeToFirstByte: 5 * time.Second,
+		Idle:            30 * time.Second,
+	}
+	if cfg.Timeouts != wantTimeouts {
+		t.Fatalf("timeouts = %+v", cfg.Timeouts)
+	}
+
+	srv := httptest.NewServer(mustServer(t, cfg).Handler())
+	t.Cleanup(srv.Close)
+
+	resp, err := srv.Client().Get(srv.URL + "/admin/workers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("content-type = %q", ct)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := decodeObject(t, raw)
+	if _, ok := root["workers"]; !ok || len(root) != 1 {
+		t.Fatalf("admin keys = %s", raw)
+	}
+	var listed []map[string]json.RawMessage
+	if err := json.Unmarshal(root["workers"], &listed); err != nil {
+		t.Fatal(err)
+	}
+	want := []Worker{{ID: "a", URL: "http://127.0.0.1:8001"}, {ID: "b", URL: "http://127.0.0.1:8002/"}}
+	if len(listed) != len(want) {
+		t.Fatalf("workers = %s", raw)
+	}
+	for i, wk := range want {
+		if len(listed[i]) != 2 {
+			t.Fatalf("worker %d keys = %s", i, listed[i])
+		}
+		if jsonString(t, listed[i]["id"]) != wk.ID || jsonString(t, listed[i]["url"]) != wk.URL {
+			t.Fatalf("worker %d = %s", i, listed[i])
+		}
+	}
+}
+
+func TestHealthIsProcessUp(t *testing.T) {
+	srv := httptest.NewServer(mustServer(t, handConfig()).Handler())
+	t.Cleanup(srv.Close)
+
+	resp, err := srv.Client().Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := decodeObject(t, raw)
+	if len(root) != 1 || jsonString(t, root["status"]) != "ok" {
+		t.Fatalf("health = %s", raw)
+	}
+}
+
+func TestProxyRoutesAreAbsent(t *testing.T) {
+	srv := httptest.NewServer(mustServer(t, handConfig()).Handler())
+	t.Cleanup(srv.Close)
+	status := func(method, path string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status(http.MethodPost, "/v1/completions") != http.StatusNotFound {
+		t.Fatal("completions is registered")
+	}
+	if status(http.MethodPost, "/admin/workers") != http.StatusMethodNotAllowed {
+		t.Fatal("admin workers accepted POST")
+	}
+	if status(http.MethodPost, "/health") != http.StatusMethodNotAllowed {
+		t.Fatal("health accepted POST")
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	_, err := Load(filepath.Join(t.TempDir(), "missing.json"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"no workers", doc(`"workers":[]`, validTimeouts, validPolicy), "at least one"},
+		{"duplicate id", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001"},{"id":"a","url":"http://127.0.0.1:8002"}]`, validTimeouts, validPolicy), "duplicates"},
+		{"blank id", doc(`"workers":[{"id":" ","url":"http://127.0.0.1:8001"}]`, validTimeouts, validPolicy), "id"},
+		{"path in url", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001/v1"}]`, validTimeouts, validPolicy), "path"},
+		{"ftp url", doc(`"workers":[{"id":"a","url":"ftp://127.0.0.1:8001"}]`, validTimeouts, validPolicy), "http"},
+		{"relative url", doc(`"workers":[{"id":"a","url":"/v1"}]`, validTimeouts, validPolicy), "http"},
+		{"user info", doc(`"workers":[{"id":"a","url":"http://user:pass@127.0.0.1:8001"}]`, validTimeouts, validPolicy), "user info"},
+		{"query", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001?x=1"}]`, validTimeouts, validPolicy), "query"},
+		{"zero connect", doc(validWorkers, `"timeouts":{"connect":"0s","time_to_first_byte":"5s","idle":"30s"}`, validPolicy), "timeouts.connect"},
+		{"bad duration", doc(validWorkers, `"timeouts":{"connect":"soon","time_to_first_byte":"5s","idle":"30s"}`, validPolicy), "timeouts.connect"},
+		{"missing idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s"}`, validPolicy), "timeouts.idle"},
+		{"negative idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"-1s"}`, validPolicy), "timeouts.idle"},
+		{"total timeout", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"30s","total":"1m"}`, validPolicy), "unknown field"},
+		{"worker state", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001","state":"healthy"}]`, validTimeouts, validPolicy), "unknown field"},
+		{"unknown policy", doc(validWorkers, validTimeouts, `"policy":"leastload"`), "policy"},
+		{"empty policy", doc(validWorkers, validTimeouts, `"policy":""`), "policy"},
+		{"two objects", doc(validWorkers, validTimeouts, validPolicy) + `{"workers":[]}`, "one JSON"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+const (
+	validWorkers  = `"workers":[{"id":"a","url":"http://127.0.0.1:8001"}]`
+	validTimeouts = `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"30s"}`
+	validPolicy   = `"policy":"roundrobin"`
+)
+
+func doc(parts ...string) string {
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+func handConfig() Config {
+	cfg, err := Parse([]byte(doc(validWorkers, validTimeouts, validPolicy)))
+	if err != nil {
+		panic(err)
+	}
+	return cfg
+}
+
+func mustServer(t *testing.T, cfg Config) *Server {
+	t.Helper()
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func decodeObject(t *testing.T, body []byte) map[string]json.RawMessage {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var m map[string]json.RawMessage
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	if dec.More() {
+		t.Fatalf("trailing data in %s", body)
+	}
+	return m
+}
+
+func jsonString(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

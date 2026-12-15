@@ -1,0 +1,151 @@
+package router
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+const PolicyRoundRobin = "roundrobin"
+
+type Config struct {
+	Workers  []Worker
+	Timeouts Timeouts
+	Policy   string
+}
+
+// singular engine proc that may get work from the router
+type Worker struct {
+	ID string
+	URL string
+}
+
+type Timeouts struct {
+	Connect         time.Duration
+	TimeToFirstByte time.Duration
+	Idle            time.Duration
+}
+
+type fileConfig struct {
+	Workers  []fileWorker `json:"workers"`
+	Timeouts fileTimeouts `json:"timeouts"`
+	Policy   string       `json:"policy"`
+}
+
+type fileWorker struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
+}
+
+type fileTimeouts struct {
+	Connect         string `json:"connect"`
+	TimeToFirstByte string `json:"time_to_first_byte"`
+	Idle            string `json:"idle"`
+}
+
+func Load(path string) (Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	cfg, err := Parse(b)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func Parse(b []byte) (Config, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var raw fileConfig
+	if err := dec.Decode(&raw); err != nil {
+		return Config{}, err
+	}
+	if dec.More() {
+		return Config{}, errors.New("must be one JSON object")
+	}
+	cfg := Config{
+		Workers: make([]Worker, len(raw.Workers)),
+		Policy:  raw.Policy,
+	}
+	for i, w := range raw.Workers {
+		cfg.Workers[i] = Worker{ID: w.ID, URL: w.URL}
+	}
+	var err error
+	if cfg.Timeouts.Connect, err = parseTimeout("timeouts.connect", raw.Timeouts.Connect); err != nil {
+		return Config{}, err
+	}
+	if cfg.Timeouts.TimeToFirstByte, err = parseTimeout("timeouts.time_to_first_byte", raw.Timeouts.TimeToFirstByte); err != nil {
+		return Config{}, err
+	}
+	if cfg.Timeouts.Idle, err = parseTimeout("timeouts.idle", raw.Timeouts.Idle); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func parseTimeout(name, raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, fmt.Errorf("%s is required", name)
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s must be > 0", name)
+	}
+	return d, nil
+}
+
+func (c Config) Validate() error {
+	if len(c.Workers) == 0 {
+		return errors.New("workers must list at least one worker")
+	}
+	seen := make(map[string]struct{}, len(c.Workers))
+	for i, w := range c.Workers {
+		if w.ID == "" || strings.TrimSpace(w.ID) != w.ID || strings.ContainsAny(w.ID, " \t\r\n") {
+			return fmt.Errorf("workers[%d].id must be non-empty and have no whitespace", i)
+		}
+		if _, ok := seen[w.ID]; ok {
+			return fmt.Errorf("workers[%d].id duplicates %q", i, w.ID)
+		}
+		seen[w.ID] = struct{}{}
+		if err := validateOrigin(w.URL); err != nil {
+			return fmt.Errorf("workers[%d].url: %w", i, err)
+		}
+	}
+	if c.Timeouts.Connect <= 0 || c.Timeouts.TimeToFirstByte <= 0 || c.Timeouts.Idle <= 0 {
+		return errors.New("timeouts must be > 0")
+	}
+	if c.Policy != PolicyRoundRobin {
+		return fmt.Errorf("policy must be %q", PolicyRoundRobin)
+	}
+	return nil
+}
+
+func validateOrigin(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" {
+		return errors.New("must be an absolute http(s) URL")
+	}
+	if u.User != nil {
+		return errors.New("must not include user info")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("must not include a query or fragment")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return errors.New("must not include a path")
+	}
+	return nil
+}
