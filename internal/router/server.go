@@ -6,7 +6,8 @@ import (
 )
 
 type Server struct {
-	cfg Config
+	cfg    Config
+	client *http.Client
 }
 
 func New(cfg Config) (*Server, error) {
@@ -16,13 +17,14 @@ func New(cfg Config) (*Server, error) {
 	workers := make([]Worker, len(cfg.Workers))
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
-	return &Server{cfg: cfg}, nil
+	return &Server{cfg: cfg, client: newUpstream()}, nil
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handleHealth) // /health means proc is up
-	mux.HandleFunc("GET /admin/workers", s.handleWorkers) // /admin/workers is config id and URL in file order
+	mux.HandleFunc("GET /health", handleHealth)           // proc is up
+	mux.HandleFunc("GET /admin/workers", s.handleWorkers) // config id and URL in file order
+	mux.HandleFunc("POST /v1/completions", s.handleCompletions)
 	return mux
 }
 

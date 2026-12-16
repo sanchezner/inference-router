@@ -106,7 +106,7 @@ func TestHealthIsProcessUp(t *testing.T) {
 	}
 }
 
-func TestProxyRoutesAreAbsent(t *testing.T) {
+func TestMethodsStayNarrow(t *testing.T) {
 	srv := httptest.NewServer(mustServer(t, handConfig()).Handler())
 	t.Cleanup(srv.Close)
 	status := func(method, path string) int {
@@ -122,8 +122,8 @@ func TestProxyRoutesAreAbsent(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if status(http.MethodPost, "/v1/completions") != http.StatusNotFound {
-		t.Fatal("completions is registered")
+	if status(http.MethodGet, "/v1/completions") != http.StatusMethodNotAllowed {
+		t.Fatal("completions accepted GET")
 	}
 	if status(http.MethodPost, "/admin/workers") != http.StatusMethodNotAllowed {
 		t.Fatal("admin workers accepted POST")

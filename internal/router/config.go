@@ -21,7 +21,7 @@ type Config struct {
 
 // singular engine proc that may get work from the router
 type Worker struct {
-	ID string
+	ID  string
 	URL string
 }
 
