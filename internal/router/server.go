@@ -8,6 +8,7 @@ import (
 type Server struct {
 	cfg    Config
 	client *http.Client
+	rr     *roundRobin
 }
 
 func New(cfg Config) (*Server, error) {
@@ -17,7 +18,11 @@ func New(cfg Config) (*Server, error) {
 	workers := make([]Worker, len(cfg.Workers))
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
-	return &Server{cfg: cfg, client: newUpstream()}, nil
+	return &Server{
+		cfg:    cfg,
+		client: newUpstream(),
+		rr:     newRoundRobin(len(cfg.Workers)),
+	}, nil
 }
 
 func (s *Server) Handler() http.Handler {

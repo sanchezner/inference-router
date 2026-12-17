@@ -32,7 +32,8 @@ func newUpstream() *http.Client {
 }
 
 func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
-	upReq, err := upstreamRequest(r, s.cfg.Workers[0].URL)
+	worker := s.cfg.Workers[s.rr.pick()]
+	upReq, err := upstreamRequest(r, worker.URL)
 	if err != nil {
 		writeUnavailable(w)
 		return

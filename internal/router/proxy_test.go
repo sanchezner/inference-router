@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,7 +159,6 @@ func TestStreamArrivesOneEventAtATime(t *testing.T) {
 		return contract.Event{}
 	}
 
-	// Headers are already back. No token exists until the clock moves.
 	quiet()
 	for i := range 2 {
 		lw.step()
@@ -181,32 +179,79 @@ func TestStreamArrivesOneEventAtATime(t *testing.T) {
 	}
 }
 
-func TestCompletionsStayOnTheFirstWorker(t *testing.T) {
-	var first atomic.Int32
-	lw := startWorker(t, testWorkerConfig(), func(w *mockworker.Worker) http.Handler {
-		next := w.Handler()
-		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/v1/completions" {
-				first.Add(1)
-			}
-			next.ServeHTTP(rw, r)
-		})
-	})
-	lw.drive()
-	var second atomic.Int32
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		second.Add(1)
-	}))
-	t.Cleanup(other.Close)
-	rt := httptest.NewServer(mustServer(t, configFor(t, lw.srv.URL, other.URL)).Handler())
+func TestCompletionsAlternateAcrossWorkers(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	record := func(id string) func(*mockworker.Worker) http.Handler {
+		return func(w *mockworker.Worker) http.Handler {
+			next := w.Handler()
+			return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/completions" {
+					mu.Lock()
+					got = append(got, id)
+					mu.Unlock()
+				}
+				next.ServeHTTP(rw, r)
+			})
+		}
+	}
+	a := startWorker(t, testWorkerConfig(), record("a"))
+	b := startWorker(t, testWorkerConfig(), record("b"))
+	a.drive()
+	b.drive()
+	rt := httptest.NewServer(mustServer(t, configFor(t, a.srv.URL, b.srv.URL)).Handler())
 	t.Cleanup(rt.Close)
 
-	for _, stream := range []bool{true, false} {
-		resp := postJSON(t, rt.URL+"/v1/completions", completionBody(t, stream))
-		mustBody(t, resp)
+	for _, path := range []string{"/health", "/admin/workers"} {
+		resp, err := rt.Client().Get(rt.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
 	}
-	if first.Load() != 2 || second.Load() != 0 {
-		t.Fatalf("first worker got %d, second got %d", first.Load(), second.Load())
+
+	for i, stream := range []bool{false, true, false, true} {
+		resp := postJSON(t, rt.URL+"/v1/completions", completionBody(t, stream))
+		body := mustBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d status %d body %s", i, resp.StatusCode, body)
+		}
+		if v := resp.Header.Get("X-Routed-To"); v != "" {
+			t.Fatalf("X-Routed-To = %q", v)
+		}
+	}
+	want := []string{"a", "b", "a", "b"}
+	if len(got) != len(want) {
+		t.Fatalf("workers = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("workers = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestUnreachableWorkerStillTakesItsTurn(t *testing.T) {
+	live := startWorker(t, testWorkerConfig(), nil)
+	live.drive()
+	down := httptest.NewServer(http.NotFoundHandler())
+	closed := down.URL
+	down.Close()
+	rt := httptest.NewServer(mustServer(t, configFor(t, live.srv.URL, closed)).Handler())
+	t.Cleanup(rt.Close)
+
+	for i := range 4 {
+		resp := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
+		body := mustBody(t, resp)
+		if i%2 == 0 {
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("request %d status %d body %s", i, resp.StatusCode, body)
+			}
+			continue
+		}
+		if _, err := contract.ParseHTTPError(resp.StatusCode, body, resp.Header.Get("Retry-After")); err != nil {
+			t.Fatalf("request %d status %d body %s: %v", i, resp.StatusCode, body, err)
+		}
 	}
 }
 
