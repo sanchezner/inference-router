@@ -3,6 +3,8 @@ package router
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"mime"
 	"net"
@@ -10,18 +12,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sanchezner/inference-router/internal/clock"
 	"github.com/sanchezner/inference-router/internal/contract"
 )
 
-func newUpstream() *http.Client {
+func newUpstream(clk clock.Clock, timeouts Timeouts) *http.Client {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				ctx, stop := withClockTimeout(ctx, clk, timeouts.Connect)
+				defer stop()
+				return dialer.DialContext(ctx, network, addr)
+			},
 			DisableCompression: true,
 			Protocols:          protocols,
 		},
@@ -33,8 +39,17 @@ func newUpstream() *http.Client {
 
 func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 	worker := s.cfg.Workers[s.rr.pick()]
-	upReq, err := upstreamRequest(r, worker.URL)
+	id := requestID(r)
+	writeRoutingHeaders(w, id, worker.ID)
+
+	reqCtx, stopTTFB := withClockTimeout(r.Context(), s.clk, s.cfg.Timeouts.TimeToFirstByte)
+	defer stopTTFB()
+
+	upReq, err := upstreamRequest(reqCtx, r, worker.URL, id)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		writeUnavailable(w)
 		return
 	}
@@ -49,25 +64,50 @@ func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 	defer up.Body.Close()
 
 	copyHeaders(w.Header(), up.Header, false)
+	writeRoutingHeaders(w, id, worker.ID)
 	w.WriteHeader(up.StatusCode)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return
 	}
 	if eventStream(up.Header.Get("Content-Type")) {
-		_ = copySSE(r.Context(), w, up.Body)
+		_ = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
 		return
 	}
-	_, _ = io.Copy(w, up.Body)
+	_ = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
 }
 
-func upstreamRequest(in *http.Request, workerURL string) (*http.Request, error) {
+func requestID(r *http.Request) string {
+	id := r.Header.Get("X-Request-Id")
+	if id == "" || strings.ContainsAny(id, "\x00\r\n") {
+		return newRequestID()
+	}
+	return id
+}
+
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("request id: " + err.Error())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func writeRoutingHeaders(w http.ResponseWriter, id, workerID string) {
+	h := w.Header()
+	h.Set("X-Request-Id", id)
+	h.Set("X-Routed-To", workerID)
+	h.Set("X-Routing-Reason", PolicyRoundRobin)
+}
+
+func upstreamRequest(ctx context.Context, in *http.Request, workerURL, id string) (*http.Request, error) {
 	target := strings.TrimRight(workerURL, "/") + "/v1/completions"
-	out, err := http.NewRequestWithContext(in.Context(), http.MethodPost, target, in.Body)
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, target, in.Body)
 	if err != nil {
 		return nil, err
 	}
 	out.ContentLength = in.ContentLength
 	copyHeaders(out.Header, in.Header, true)
+	out.Header.Set("X-Request-Id", id)
 	if out.Header.Get("Content-Type") == "" {
 		out.Header.Set("Content-Type", "application/json")
 	}
@@ -119,21 +159,68 @@ func eventStream(v string) bool {
 	return err == nil && mt == "text/event-stream"
 }
 
-func copySSE(ctx context.Context, dst http.ResponseWriter, src io.Reader) error {
+func copySSE(ctx context.Context, clk clock.Clock, idle time.Duration, dst http.ResponseWriter, src io.Reader, stopTTFB func()) error {
 	rc := http.NewResponseController(dst)
 	in := bufio.NewReader(src)
+	closeSrc := closerFunc(src)
+	first := true
 	for {
-		frame, err := readEventFrame(ctx, in)
+		var frame []byte
+		var err error
+		read := func() ([]byte, error) { return readEventFrame(ctx, in) }
+		if first {
+			frame, err = watchCtx(ctx, closeSrc, read)
+		} else {
+			frame, err = watchIdle(ctx, clk, idle, closeSrc, read)
+		}
 		if err == io.EOF {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		if first {
+			stopTTFB()
+			first = false
+		}
 		if _, err := writeAll(dst, frame); err != nil {
 			return err
 		}
 		if err := rc.Flush(); err != nil {
+			return err
+		}
+	}
+}
+
+func copyRaw(ctx context.Context, clk clock.Clock, idle time.Duration, dst io.Writer, src io.Reader, stopTTFB func()) error {
+	closeSrc := closerFunc(src)
+	buf := make([]byte, 32<<10)
+	sawByte := false
+	for {
+		read := func() (int, error) { return src.Read(buf) }
+		var n int
+		var err error
+		if !sawByte {
+			n, err = watchCtx(ctx, closeSrc, read)
+		} else {
+			n, err = watchIdle(ctx, clk, idle, closeSrc, read)
+		}
+		if n > 0 {
+			if !sawByte {
+				sawByte = true
+				stopTTFB()
+			}
+			if _, werr := writeAll(dst, buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			if !sawByte {
+				stopTTFB()
+			}
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}

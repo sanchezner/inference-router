@@ -3,25 +3,36 @@ package router
 import (
 	"encoding/json"
 	"net/http"
+
+	"github.com/sanchezner/inference-router/internal/clock"
 )
 
 type Server struct {
 	cfg    Config
 	client *http.Client
 	rr     *roundRobin
+	clk    clock.Clock
 }
 
 func New(cfg Config) (*Server, error) {
+	return newWithClock(cfg, clock.System{})
+}
+
+func newWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if clk == nil {
+		clk = clock.System{}
 	}
 	workers := make([]Worker, len(cfg.Workers))
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
 	return &Server{
 		cfg:    cfg,
-		client: newUpstream(),
+		client: newUpstream(clk, cfg.Timeouts),
 		rr:     newRoundRobin(len(cfg.Workers)),
+		clk:    clk,
 	}, nil
 }
 

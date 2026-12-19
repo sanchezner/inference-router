@@ -141,6 +141,54 @@ func canceled() context.Context {
 	return ctx
 }
 
+func TestFakeTimerStopDropsTheWaiter(t *testing.T) {
+	f := NewFake(time.Unix(0, 0))
+	timer := f.NewTimer(time.Second)
+	if !timer.Stop() {
+		t.Fatal("Stop returned false before the deadline")
+	}
+	if err := f.BlockUntil(canceled(), 1); err == nil {
+		t.Fatal("stopped timer was still waiting")
+	}
+	f.Advance(time.Hour)
+	select {
+	case <-timer.C():
+		t.Fatal("stopped timer fired")
+	default:
+	}
+}
+
+func TestFakeTimerFiresWhenDue(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0).UTC()
+	f := NewFake(start)
+	timer := f.NewTimer(10 * time.Second)
+	f.Advance(9 * time.Second)
+	select {
+	case <-timer.C():
+		t.Fatal("timer fired early")
+	default:
+	}
+	f.Advance(time.Second)
+	select {
+	case got := <-timer.C():
+		if want := start.Add(10 * time.Second); !got.Equal(want) {
+			t.Fatalf("fired at %s, want %s", got, want)
+		}
+	default:
+		t.Fatal("timer did not fire")
+	}
+	if timer.Stop() {
+		t.Fatal("Stop returned true after the timer fired")
+	}
+}
+
+func TestSystemTimerStops(t *testing.T) {
+	timer := (System{}).NewTimer(time.Hour)
+	if !timer.Stop() {
+		t.Fatal("Stop returned false")
+	}
+}
+
 func TestSystemTracksWallClock(t *testing.T) {
 	before := time.Now()
 	got := (System{}).Now()

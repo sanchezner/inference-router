@@ -6,9 +6,16 @@ import (
 	"time"
 )
 
+// single deadline
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+}
+
 type Clock interface {
 	Now() time.Time
 	After(d time.Duration) <-chan time.Time
+	NewTimer(d time.Duration) Timer
 }
 
 type System struct{}
@@ -16,6 +23,19 @@ type System struct{}
 func (System) Now() time.Time { return time.Now() }
 
 func (System) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+type systemTimer struct{ t *time.Timer }
+
+func (System) NewTimer(d time.Duration) Timer {
+	if d < 0 {
+		d = 0
+	}
+	return systemTimer{time.NewTimer(d)}
+}
+
+func (t systemTimer) C() <-chan time.Time { return t.t.C }
+
+func (t systemTimer) Stop() bool { return t.t.Stop() }
 
 type Fake struct {
 	mu      sync.Mutex
@@ -26,7 +46,13 @@ type Fake struct {
 }
 
 type waiter struct {
-	at time.Time
+	at    time.Time
+	ch    chan time.Time
+	timer *fakeTimer
+}
+
+type fakeTimer struct {
+	f  *Fake
 	ch chan time.Time
 }
 
@@ -48,10 +74,42 @@ func (f *Fake) After(d time.Duration) <-chan time.Time {
 		ch <- f.now
 		return ch
 	}
-	f.waiters = append(f.waiters, waiter{at: f.now.Add(d), ch: ch})
+	f.addWaiterLocked(f.now.Add(d), ch, nil)
+	return ch
+}
+
+func (f *Fake) NewTimer(d time.Duration) Timer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	t := &fakeTimer{f: f, ch: ch}
+	if d <= 0 {
+		ch <- f.now
+		return t
+	}
+	f.addWaiterLocked(f.now.Add(d), ch, t)
+	return t
+}
+
+func (t *fakeTimer) C() <-chan time.Time { return t.ch }
+
+func (t *fakeTimer) Stop() bool {
+	t.f.mu.Lock()
+	defer t.f.mu.Unlock()
+	for i, w := range t.f.waiters {
+		if w.timer != t {
+			continue
+		}
+		t.f.waiters = append(t.f.waiters[:i], t.f.waiters[i+1:]...)
+		return true
+	}
+	return false
+}
+
+func (f *Fake) addWaiterLocked(at time.Time, ch chan time.Time, timer *fakeTimer) {
+	f.waiters = append(f.waiters, waiter{at: at, ch: ch, timer: timer})
 	close(f.changed)
 	f.changed = make(chan struct{})
-	return ch
 }
 
 func (f *Fake) Advance(d time.Duration) {
