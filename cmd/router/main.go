@@ -36,6 +36,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	rt.Start()
+	defer rt.Close()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {

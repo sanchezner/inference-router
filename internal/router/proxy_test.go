@@ -409,7 +409,7 @@ func configWith(t *testing.T, connect, ttfb, idle time.Duration, urls ...string)
 		workers[i] = fmt.Sprintf(`{"id":"w%d","url":%s}`, i, quoted)
 	}
 	body := fmt.Sprintf(
-		`{"workers":[%s],"timeouts":{"connect":%q,"time_to_first_byte":%q,"idle":%q},"policy":"roundrobin"}`,
+		`{"workers":[%s],"timeouts":{"connect":%q,"time_to_first_byte":%q,"idle":%q},"health":{"interval":"1h","failures_to_eject":3,"successes_to_reinstate":2,"backoff":"5s"},"policy":"roundrobin"}`,
 		strings.Join(workers, ","), connect.String(), ttfb.String(), idle.String(),
 	)
 	cfg, err := Parse([]byte(body))

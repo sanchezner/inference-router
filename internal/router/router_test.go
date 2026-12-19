@@ -23,6 +23,7 @@ func TestAdminWorkersFromConfigFile(t *testing.T) {
 			{"id": "b", "url": "http://127.0.0.1:8002/"}
 		],
 		"timeouts": {"connect": "1s", "time_to_first_byte": "5s", "idle": "30s"},
+		"health": {"interval": "1h", "failures_to_eject": 3, "successes_to_reinstate": 2, "backoff": "5s"},
 		"policy": "roundrobin"
 	}`)
 	if err := os.WriteFile(path, body, 0o644); err != nil {
@@ -75,11 +76,14 @@ func TestAdminWorkersFromConfigFile(t *testing.T) {
 		t.Fatalf("workers = %s", raw)
 	}
 	for i, wk := range want {
-		if len(listed[i]) != 2 {
+		if len(listed[i]) != 3 {
 			t.Fatalf("worker %d keys = %s", i, listed[i])
 		}
 		if jsonString(t, listed[i]["id"]) != wk.ID || jsonString(t, listed[i]["url"]) != wk.URL {
 			t.Fatalf("worker %d = %s", i, listed[i])
+		}
+		if jsonString(t, listed[i]["state"]) != StateHealthy {
+			t.Fatalf("worker %d state = %s", i, listed[i]["state"])
 		}
 	}
 }
@@ -128,6 +132,9 @@ func TestMethodsStayNarrow(t *testing.T) {
 	if status(http.MethodPost, "/admin/workers") != http.StatusMethodNotAllowed {
 		t.Fatal("admin workers accepted POST")
 	}
+	if status(http.MethodGet, "/admin/workers/a/drain") != http.StatusMethodNotAllowed {
+		t.Fatal("drain accepted GET")
+	}
 	if status(http.MethodPost, "/health") != http.StatusMethodNotAllowed {
 		t.Fatal("health accepted POST")
 	}
@@ -146,23 +153,26 @@ func TestParseRejects(t *testing.T) {
 		body string
 		want string
 	}{
-		{"no workers", doc(`"workers":[]`, validTimeouts, validPolicy), "at least one"},
-		{"duplicate id", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001"},{"id":"a","url":"http://127.0.0.1:8002"}]`, validTimeouts, validPolicy), "duplicates"},
-		{"blank id", doc(`"workers":[{"id":" ","url":"http://127.0.0.1:8001"}]`, validTimeouts, validPolicy), "id"},
-		{"path in url", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001/v1"}]`, validTimeouts, validPolicy), "path"},
-		{"ftp url", doc(`"workers":[{"id":"a","url":"ftp://127.0.0.1:8001"}]`, validTimeouts, validPolicy), "http"},
-		{"relative url", doc(`"workers":[{"id":"a","url":"/v1"}]`, validTimeouts, validPolicy), "http"},
-		{"user info", doc(`"workers":[{"id":"a","url":"http://user:pass@127.0.0.1:8001"}]`, validTimeouts, validPolicy), "user info"},
-		{"query", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001?x=1"}]`, validTimeouts, validPolicy), "query"},
-		{"zero connect", doc(validWorkers, `"timeouts":{"connect":"0s","time_to_first_byte":"5s","idle":"30s"}`, validPolicy), "timeouts.connect"},
-		{"bad duration", doc(validWorkers, `"timeouts":{"connect":"soon","time_to_first_byte":"5s","idle":"30s"}`, validPolicy), "timeouts.connect"},
-		{"missing idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s"}`, validPolicy), "timeouts.idle"},
-		{"negative idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"-1s"}`, validPolicy), "timeouts.idle"},
-		{"total timeout", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"30s","total":"1m"}`, validPolicy), "unknown field"},
-		{"worker state", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001","state":"healthy"}]`, validTimeouts, validPolicy), "unknown field"},
-		{"unknown policy", doc(validWorkers, validTimeouts, `"policy":"leastload"`), "policy"},
-		{"empty policy", doc(validWorkers, validTimeouts, `"policy":""`), "policy"},
-		{"two objects", doc(validWorkers, validTimeouts, validPolicy) + `{"workers":[]}`, "one JSON"},
+		{"no workers", doc(`"workers":[]`, validTimeouts, validHealth, validPolicy), "at least one"},
+		{"duplicate id", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001"},{"id":"a","url":"http://127.0.0.1:8002"}]`, validTimeouts, validHealth, validPolicy), "duplicates"},
+		{"blank id", doc(`"workers":[{"id":" ","url":"http://127.0.0.1:8001"}]`, validTimeouts, validHealth, validPolicy), "id"},
+		{"path in url", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001/v1"}]`, validTimeouts, validHealth, validPolicy), "path"},
+		{"ftp url", doc(`"workers":[{"id":"a","url":"ftp://127.0.0.1:8001"}]`, validTimeouts, validHealth, validPolicy), "http"},
+		{"relative url", doc(`"workers":[{"id":"a","url":"/v1"}]`, validTimeouts, validHealth, validPolicy), "http"},
+		{"user info", doc(`"workers":[{"id":"a","url":"http://user:pass@127.0.0.1:8001"}]`, validTimeouts, validHealth, validPolicy), "user info"},
+		{"query", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001?x=1"}]`, validTimeouts, validHealth, validPolicy), "query"},
+		{"zero connect", doc(validWorkers, `"timeouts":{"connect":"0s","time_to_first_byte":"5s","idle":"30s"}`, validHealth, validPolicy), "timeouts.connect"},
+		{"bad duration", doc(validWorkers, `"timeouts":{"connect":"soon","time_to_first_byte":"5s","idle":"30s"}`, validHealth, validPolicy), "timeouts.connect"},
+		{"missing idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s"}`, validHealth, validPolicy), "timeouts.idle"},
+		{"negative idle", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"-1s"}`, validHealth, validPolicy), "timeouts.idle"},
+		{"total timeout", doc(validWorkers, `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"30s","total":"1m"}`, validHealth, validPolicy), "unknown field"},
+		{"worker state", doc(`"workers":[{"id":"a","url":"http://127.0.0.1:8001","state":"healthy"}]`, validTimeouts, validHealth, validPolicy), "unknown field"},
+		{"missing health", doc(validWorkers, validTimeouts, validPolicy), "health.interval"},
+		{"zero interval", doc(validWorkers, validTimeouts, `"health":{"interval":"0s","failures_to_eject":3,"successes_to_reinstate":2,"backoff":"5s"}`, validPolicy), "health.interval"},
+		{"zero failures", doc(validWorkers, validTimeouts, `"health":{"interval":"1s","failures_to_eject":0,"successes_to_reinstate":2,"backoff":"5s"}`, validPolicy), "failures_to_eject"},
+		{"unknown policy", doc(validWorkers, validTimeouts, validHealth, `"policy":"leastload"`), "policy"},
+		{"empty policy", doc(validWorkers, validTimeouts, validHealth, `"policy":""`), "policy"},
+		{"two objects", doc(validWorkers, validTimeouts, validHealth, validPolicy) + `{"workers":[]}`, "one JSON"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,6 +187,7 @@ func TestParseRejects(t *testing.T) {
 const (
 	validWorkers  = `"workers":[{"id":"a","url":"http://127.0.0.1:8001"}]`
 	validTimeouts = `"timeouts":{"connect":"1s","time_to_first_byte":"5s","idle":"30s"}`
+	validHealth   = `"health":{"interval":"1h","failures_to_eject":3,"successes_to_reinstate":2,"backoff":"5s"}`
 	validPolicy   = `"policy":"roundrobin"`
 )
 
@@ -185,7 +196,7 @@ func doc(parts ...string) string {
 }
 
 func handConfig() Config {
-	cfg, err := Parse([]byte(doc(validWorkers, validTimeouts, validPolicy)))
+	cfg, err := Parse([]byte(doc(validWorkers, validTimeouts, validHealth, validPolicy)))
 	if err != nil {
 		panic(err)
 	}

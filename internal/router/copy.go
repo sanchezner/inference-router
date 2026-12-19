@@ -38,7 +38,11 @@ func newUpstream(clk clock.Clock, timeouts Timeouts) *http.Client {
 }
 
 func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
-	worker := s.cfg.Workers[s.rr.pick()]
+	worker, ok := s.choose()
+	if !ok {
+		writeUnavailable(w)
+		return
+	}
 	id := requestID(r)
 	writeRoutingHeaders(w, id, worker.ID)
 
@@ -50,6 +54,7 @@ func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
+		s.health.fail(worker.ID)
 		writeUnavailable(w)
 		return
 	}
@@ -58,6 +63,7 @@ func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
+		s.health.fail(worker.ID)
 		writeUnavailable(w)
 		return
 	}
@@ -69,11 +75,38 @@ func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return
 	}
+	var copyErr error
 	if eventStream(up.Header.Get("Content-Type")) {
-		_ = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+		copyErr = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+	} else {
+		copyErr = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+	}
+	s.observeAttempt(r, worker.ID, up.StatusCode, copyErr)
+}
+
+func (s *Server) choose() (Worker, bool) {
+	n := len(s.cfg.Workers)
+	for range n {
+		i := s.rr.pick()
+		if s.health.eligible(i) {
+			return s.cfg.Workers[i], true
+		}
+	}
+	return Worker{}, false
+}
+
+func (s *Server) observeAttempt(r *http.Request, workerID string, status int, copyErr error) {
+	if r.Context().Err() != nil {
 		return
 	}
-	_ = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+	if status == http.StatusTooManyRequests {
+		return
+	}
+	if status == http.StatusServiceUnavailable || copyErr != nil {
+		s.health.fail(workerID)
+		return
+	}
+	s.health.succeed(workerID)
 }
 
 func requestID(r *http.Request) string {

@@ -12,6 +12,7 @@ type Server struct {
 	client *http.Client
 	rr     *roundRobin
 	clk    clock.Clock
+	health *pool
 }
 
 func New(cfg Config) (*Server, error) {
@@ -28,18 +29,25 @@ func newWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	workers := make([]Worker, len(cfg.Workers))
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
+	client := newUpstream(clk, cfg.Timeouts)
 	return &Server{
 		cfg:    cfg,
-		client: newUpstream(clk, cfg.Timeouts),
+		client: client,
 		rr:     newRoundRobin(len(cfg.Workers)),
 		clk:    clk,
+		health: newPool(cfg, clk, client),
 	}, nil
 }
+
+func (s *Server) Start() { s.health.Start() }
+
+func (s *Server) Close() { s.health.Close() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)           // proc is up
-	mux.HandleFunc("GET /admin/workers", s.handleWorkers) // config id and URL in file order
+	mux.HandleFunc("GET /admin/workers", s.handleWorkers) // id, URL, and state in file order
+	mux.HandleFunc("POST /admin/workers/{id}/drain", s.handleDrain)
 	mux.HandleFunc("POST /v1/completions", s.handleCompletions)
 	return mux
 }
@@ -53,8 +61,9 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type listedWorker struct {
-	ID  string `json:"id"`
-	URL string `json:"url"`
+	ID    string `json:"id"`
+	URL   string `json:"url"`
+	State string `json:"state"`
 }
 
 type workerList struct {
@@ -62,11 +71,21 @@ type workerList struct {
 }
 
 func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
-	listed := make([]listedWorker, len(s.cfg.Workers))
-	for i, wk := range s.cfg.Workers {
-		listed[i] = listedWorker{ID: wk.ID, URL: wk.URL}
+	writeJSON(w, http.StatusOK, workerList{Workers: s.health.snapshot()})
+}
+
+type drainBody struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+func (s *Server) handleDrain(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.health.drain(id) {
+		writeJSON(w, http.StatusNotFound, drainBody{ID: id, State: ""})
+		return
 	}
-	writeJSON(w, http.StatusOK, workerList{Workers: listed})
+	writeJSON(w, http.StatusOK, drainBody{ID: id, State: StateDraining})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -13,9 +13,17 @@ import (
 
 const PolicyRoundRobin = "roundrobin"
 
+const (
+	StateHealthy  = "healthy"
+	StateSuspect  = "suspect"
+	StateEjected  = "ejected"
+	StateDraining = "draining"
+)
+
 type Config struct {
 	Workers  []Worker
 	Timeouts Timeouts
+	Health   Health
 	Policy   string
 }
 
@@ -31,9 +39,18 @@ type Timeouts struct {
 	Idle            time.Duration
 }
 
+// probe and ejection policy
+type Health struct {
+	Interval             time.Duration
+	FailuresToEject      int
+	SuccessesToReinstate int
+	Backoff              time.Duration
+}
+
 type fileConfig struct {
 	Workers  []fileWorker `json:"workers"`
 	Timeouts fileTimeouts `json:"timeouts"`
+	Health   fileHealth   `json:"health"`
 	Policy   string       `json:"policy"`
 }
 
@@ -46,6 +63,13 @@ type fileTimeouts struct {
 	Connect         string `json:"connect"`
 	TimeToFirstByte string `json:"time_to_first_byte"`
 	Idle            string `json:"idle"`
+}
+
+type fileHealth struct {
+	Interval             string `json:"interval"`
+	FailuresToEject      int    `json:"failures_to_eject"`
+	SuccessesToReinstate int    `json:"successes_to_reinstate"`
+	Backoff              string `json:"backoff"`
 }
 
 func Load(path string) (Config, error) {
@@ -87,6 +111,14 @@ func Parse(b []byte) (Config, error) {
 	if cfg.Timeouts.Idle, err = parseTimeout("timeouts.idle", raw.Timeouts.Idle); err != nil {
 		return Config{}, err
 	}
+	if cfg.Health.Interval, err = parseTimeout("health.interval", raw.Health.Interval); err != nil {
+		return Config{}, err
+	}
+	if cfg.Health.Backoff, err = parseTimeout("health.backoff", raw.Health.Backoff); err != nil {
+		return Config{}, err
+	}
+	cfg.Health.FailuresToEject = raw.Health.FailuresToEject
+	cfg.Health.SuccessesToReinstate = raw.Health.SuccessesToReinstate
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -126,6 +158,15 @@ func (c Config) Validate() error {
 	}
 	if c.Timeouts.Connect <= 0 || c.Timeouts.TimeToFirstByte <= 0 || c.Timeouts.Idle <= 0 {
 		return errors.New("timeouts must be > 0")
+	}
+	if c.Health.Interval <= 0 || c.Health.Backoff <= 0 {
+		return errors.New("health interval and backoff must be > 0")
+	}
+	if c.Health.FailuresToEject < 1 {
+		return errors.New("health.failures_to_eject must be >= 1")
+	}
+	if c.Health.SuccessesToReinstate < 1 {
+		return errors.New("health.successes_to_reinstate must be >= 1")
 	}
 	if c.Policy != PolicyRoundRobin {
 		return fmt.Errorf("policy must be %q", PolicyRoundRobin)
