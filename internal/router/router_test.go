@@ -172,6 +172,7 @@ func TestParseRejects(t *testing.T) {
 		{"zero failures", doc(validWorkers, validTimeouts, `"health":{"interval":"1s","failures_to_eject":0,"successes_to_reinstate":2,"backoff":"5s"}`, validPolicy), "failures_to_eject"},
 		{"unknown policy", doc(validWorkers, validTimeouts, validHealth, `"policy":"leastload"`), "policy"},
 		{"empty policy", doc(validWorkers, validTimeouts, validHealth, `"policy":""`), "policy"},
+		{"negative retries", doc(validWorkers, validTimeouts, validHealth, validPolicy, `"max_retries":-1`), "max_retries"},
 		{"two objects", doc(validWorkers, validTimeouts, validHealth, validPolicy) + `{"workers":[]}`, "one JSON"},
 	}
 	for _, tc := range cases {

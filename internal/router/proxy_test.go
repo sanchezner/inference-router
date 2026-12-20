@@ -245,20 +245,10 @@ func TestUnreachableWorkerStillTakesItsTurn(t *testing.T) {
 	for i := range 4 {
 		resp := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
 		body := mustBody(t, resp)
-		wantID := "w0"
-		if i%2 != 0 {
-			wantID = "w1"
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d status %d body %s", i, resp.StatusCode, body)
 		}
-		assertRouting(t, resp, wantID, "")
-		if i%2 == 0 {
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("request %d status %d body %s", i, resp.StatusCode, body)
-			}
-			continue
-		}
-		if _, err := contract.ParseHTTPError(resp.StatusCode, body, resp.Header.Get("Retry-After")); err != nil {
-			t.Fatalf("request %d status %d body %s: %v", i, resp.StatusCode, body, err)
-		}
+		assertRouting(t, resp, "w0", "")
 	}
 }
 
@@ -749,21 +739,26 @@ func TestConnectTimeoutBeforeAccept(t *testing.T) {
 	clk.Advance(time.Millisecond)
 	resp := awaitResp(t, got)
 	body := mustBody(t, resp)
-	if _, err := contract.ParseHTTPError(resp.StatusCode, body, resp.Header.Get("Retry-After")); err != nil {
-		t.Fatalf("status %d body %s: %v", resp.StatusCode, body, err)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d body %s", resp.StatusCode, body)
 	}
-	assertRouting(t, resp, "w0", "client-connect")
-	if hits.n() != 0 {
-		t.Fatal("connect timeout retried onto the live worker")
+	assertRouting(t, resp, "w1", "client-connect")
+	if hits.n() != 1 {
+		t.Fatalf("live worker saw %d requests", hits.n())
 	}
 
-	next := postJSONHeader(t, rt.URL+"/v1/completions", completionBody(t, false), http.Header{"X-Request-Id": {"client-next"}})
+	nextGot := postAsync(t, rt.URL+"/v1/completions", completionBody(t, false), http.Header{"X-Request-Id": {"client-next"}})
+	if err := clk.BlockUntil(waitCtx, 2); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Second)
+	next := awaitResp(t, nextGot)
 	nextBody := mustBody(t, next)
 	if next.StatusCode != http.StatusOK {
 		t.Fatalf("next status %d body %s", next.StatusCode, nextBody)
 	}
 	assertRouting(t, next, "w1", "client-next")
-	if hits.n() != 1 {
+	if hits.n() != 2 {
 		t.Fatalf("live worker saw %d requests", hits.n())
 	}
 }
@@ -832,7 +827,7 @@ func TestTimeToFirstByteAfterHeaders(t *testing.T) {
 	hs.clk.Advance(time.Second - time.Millisecond)
 	hs.quiet()
 	hs.clk.Advance(time.Millisecond)
-	hs.expectEnd()
+	hs.expectUpstreamFailure()
 	if hs.resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", hs.resp.StatusCode)
 	}
@@ -862,7 +857,7 @@ func TestIdleIsBetweenEvents(t *testing.T) {
 	hs.clk.Advance(time.Second - time.Millisecond)
 	hs.quiet()
 	hs.clk.Advance(time.Millisecond)
-	hs.expectEnd()
+	hs.expectUpstreamFailure()
 }
 
 func TestLongStreamIsNotCappedByTheSum(t *testing.T) {
@@ -1018,17 +1013,24 @@ func (h *heldStream) recv() contract.Event {
 	return contract.Event{}
 }
 
-func (h *heldStream) expectEnd() {
+func (h *heldStream) expectUpstreamFailure() {
 	h.t.Helper()
 	select {
 	case ev := <-h.events:
-		h.t.Fatalf("event after the gap: %+v", ev)
-	case err := <-h.errs:
-		if err == nil {
-			h.t.Fatal("stream ended cleanly")
+		if ev.Kind != contract.KindError || ev.Error.Type != TypeUpstreamFailure {
+			h.t.Fatalf("event after the gap: %+v", ev)
 		}
+	case err := <-h.errs:
+		h.t.Fatalf("stream ended without an error event: %v", err)
 	case <-time.After(5 * time.Second):
 		h.t.Fatal("stream did not end")
+	}
+	select {
+	case ev := <-h.events:
+		h.t.Fatalf("event after upstream_failure: %+v", ev)
+	case <-h.errs:
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("stream did not close after upstream_failure")
 	}
 }
 

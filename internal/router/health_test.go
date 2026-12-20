@@ -82,8 +82,8 @@ func TestPassiveFailuresEjectAndSkip(t *testing.T) {
 
 	first := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
 	mustBody(t, first)
-	assertRouting(t, first, "w0", "")
-	if first.StatusCode != http.StatusServiceUnavailable {
+	assertRouting(t, first, "w1", "")
+	if first.StatusCode != http.StatusOK {
 		t.Fatalf("first status %d", first.StatusCode)
 	}
 	if got := adminState(t, rt, "w0"); got != StateSuspect {
@@ -96,17 +96,16 @@ func TestPassiveFailuresEjectAndSkip(t *testing.T) {
 	if second.StatusCode != http.StatusOK {
 		t.Fatalf("second status %d", second.StatusCode)
 	}
-
-	third := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
-	mustBody(t, third)
-	assertRouting(t, third, "w0", "")
 	if got := adminState(t, rt, "w0"); got != StateEjected {
 		t.Fatalf("after two failures state = %q", got)
 	}
 
-	fourth := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
-	mustBody(t, fourth)
-	assertRouting(t, fourth, "w1", "")
+	third := postJSON(t, rt.URL+"/v1/completions", completionBody(t, false))
+	mustBody(t, third)
+	assertRouting(t, third, "w1", "")
+	if third.StatusCode != http.StatusOK {
+		t.Fatalf("third status %d", third.StatusCode)
+	}
 	if down.hits.n() != 2 {
 		t.Fatalf("down worker hits = %d", down.hits.n())
 	}

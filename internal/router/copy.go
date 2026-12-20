@@ -2,6 +2,7 @@ package router
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -38,61 +39,7 @@ func newUpstream(clk clock.Clock, timeouts Timeouts) *http.Client {
 }
 
 func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
-	worker, ok := s.choose()
-	if !ok {
-		writeUnavailable(w)
-		return
-	}
-	id := requestID(r)
-	writeRoutingHeaders(w, id, worker.ID)
-
-	reqCtx, stopTTFB := withClockTimeout(r.Context(), s.clk, s.cfg.Timeouts.TimeToFirstByte)
-	defer stopTTFB()
-
-	upReq, err := upstreamRequest(reqCtx, r, worker.URL, id)
-	if err != nil {
-		if r.Context().Err() != nil {
-			return
-		}
-		s.health.fail(worker.ID)
-		writeUnavailable(w)
-		return
-	}
-	up, err := s.client.Do(upReq)
-	if err != nil {
-		if r.Context().Err() != nil {
-			return
-		}
-		s.health.fail(worker.ID)
-		writeUnavailable(w)
-		return
-	}
-	defer up.Body.Close()
-
-	copyHeaders(w.Header(), up.Header, false)
-	writeRoutingHeaders(w, id, worker.ID)
-	w.WriteHeader(up.StatusCode)
-	if err := http.NewResponseController(w).Flush(); err != nil {
-		return
-	}
-	var copyErr error
-	if eventStream(up.Header.Get("Content-Type")) {
-		copyErr = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
-	} else {
-		copyErr = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
-	}
-	s.observeAttempt(r, worker.ID, up.StatusCode, copyErr)
-}
-
-func (s *Server) choose() (Worker, bool) {
-	n := len(s.cfg.Workers)
-	for range n {
-		i := s.rr.pick()
-		if s.health.eligible(i) {
-			return s.cfg.Workers[i], true
-		}
-	}
-	return Worker{}, false
+	s.proxyCompletion(w, r)
 }
 
 func (s *Server) observeAttempt(r *http.Request, workerID string, status int, copyErr error) {
@@ -132,13 +79,13 @@ func writeRoutingHeaders(w http.ResponseWriter, id, workerID string) {
 	h.Set("X-Routing-Reason", PolicyRoundRobin)
 }
 
-func upstreamRequest(ctx context.Context, in *http.Request, workerURL, id string) (*http.Request, error) {
+func upstreamRequest(ctx context.Context, in *http.Request, workerURL, id string, body []byte) (*http.Request, error) {
 	target := strings.TrimRight(workerURL, "/") + "/v1/completions"
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, target, in.Body)
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	out.ContentLength = in.ContentLength
+	out.ContentLength = int64(len(body))
 	copyHeaders(out.Header, in.Header, true)
 	out.Header.Set("X-Request-Id", id)
 	if out.Header.Get("Content-Type") == "" {

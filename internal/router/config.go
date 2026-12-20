@@ -21,10 +21,11 @@ const (
 )
 
 type Config struct {
-	Workers  []Worker
-	Timeouts Timeouts
-	Health   Health
-	Policy   string
+	Workers    []Worker
+	Timeouts   Timeouts
+	Health     Health
+	Policy     string
+	MaxRetries int
 }
 
 // singular engine proc that may get work from the router
@@ -48,10 +49,11 @@ type Health struct {
 }
 
 type fileConfig struct {
-	Workers  []fileWorker `json:"workers"`
-	Timeouts fileTimeouts `json:"timeouts"`
-	Health   fileHealth   `json:"health"`
-	Policy   string       `json:"policy"`
+	Workers    []fileWorker `json:"workers"`
+	Timeouts   fileTimeouts `json:"timeouts"`
+	Health     fileHealth   `json:"health"`
+	Policy     string       `json:"policy"`
+	MaxRetries *int         `json:"max_retries"`
 }
 
 type fileWorker struct {
@@ -119,6 +121,10 @@ func Parse(b []byte) (Config, error) {
 	}
 	cfg.Health.FailuresToEject = raw.Health.FailuresToEject
 	cfg.Health.SuccessesToReinstate = raw.Health.SuccessesToReinstate
+	cfg.MaxRetries = 1
+	if raw.MaxRetries != nil {
+		cfg.MaxRetries = *raw.MaxRetries
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -170,6 +176,9 @@ func (c Config) Validate() error {
 	}
 	if c.Policy != PolicyRoundRobin {
 		return fmt.Errorf("policy must be %q", PolicyRoundRobin)
+	}
+	if c.MaxRetries < 0 {
+		return errors.New("max_retries must be >= 0")
 	}
 	return nil
 }
