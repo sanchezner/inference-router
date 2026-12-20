@@ -1,0 +1,96 @@
+{
+  "measurement": "router-overhead",
+  "testbed": "mock-uncalibrated",
+  "go_version": "go1.27.3",
+  "seed": 1,
+  "time_scale": 1,
+  "methodology": {
+    "metric": "inter-token latency of content SSE events after the first",
+    "comparison": "same request body, direct to the mock versus through the router",
+    "warmup_requests": 8,
+    "requests_per_level": 24,
+    "max_tokens": 16,
+    "concurrency": [
+      1,
+      8,
+      32,
+      64
+    ],
+    "arrival": "closed-loop at fixed concurrency; this measures copy cost, not queueing under open-loop load",
+    "mock_latencies": "DefaultConfig at time-scale 1: prefill 200us/uncached token, decode 20ms + 500us per running sequence"
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "direct": {
+        "itl_p50_ms": 21.522666,
+        "itl_p99_ms": 23.048792,
+        "samples": 360
+      },
+      "router": {
+        "itl_p50_ms": 21.571875,
+        "itl_p99_ms": 22.895958,
+        "samples": 360
+      },
+      "added": {
+        "itl_p50_ms": 0.049208999999997616,
+        "itl_p99_ms": -0.15283399999999858,
+        "samples": 360
+      }
+    },
+    {
+      "concurrency": 8,
+      "direct": {
+        "itl_p50_ms": 25.075667,
+        "itl_p99_ms": 28.399334,
+        "samples": 360
+      },
+      "router": {
+        "itl_p50_ms": 25.044125,
+        "itl_p99_ms": 29.165458,
+        "samples": 360
+      },
+      "added": {
+        "itl_p50_ms": -0.03154199999999818,
+        "itl_p99_ms": 0.7661240000000014,
+        "samples": 360
+      }
+    },
+    {
+      "concurrency": 32,
+      "direct": {
+        "itl_p50_ms": 32.837709,
+        "itl_p99_ms": 34.846875,
+        "samples": 360
+      },
+      "router": {
+        "itl_p50_ms": 33.217708,
+        "itl_p99_ms": 37.615042,
+        "samples": 360
+      },
+      "added": {
+        "itl_p50_ms": 0.3799990000000051,
+        "itl_p99_ms": 2.7681670000000054,
+        "samples": 360
+      }
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "itl_p50_ms": 33.141375,
+        "itl_p99_ms": 36.148209,
+        "samples": 360
+      },
+      "router": {
+        "itl_p50_ms": 33.174708,
+        "itl_p99_ms": 35.745417,
+        "samples": 360
+      },
+      "added": {
+        "itl_p50_ms": 0.03333300000000605,
+        "itl_p99_ms": -0.40279199999999804,
+        "samples": 360
+      }
+    }
+  ]
+}

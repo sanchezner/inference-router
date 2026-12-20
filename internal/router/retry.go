@@ -33,21 +33,30 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.stats.enter(s.cfg.MaxInflight) {
+		writeUnavailable(w)
+		return
+	}
+	defer s.stats.leave()
+
 	id := requestID(r)
 	tried := make(map[string]struct{}, len(s.cfg.Workers))
 	maxAttempts := 1 + s.cfg.MaxRetries
 	var last attempt
 	attempts := 0
+	reason := s.policy.reason()
 
 	for attempts < maxAttempts {
-		worker, ok := s.chooseExcept(tried)
+		worker, idx, ok := s.chooseExcept(tried)
 		if !ok {
 			break
 		}
 		tried[worker.ID] = struct{}{}
 		attempts++
 
-		got := s.runAttempt(w, r, worker, id, body)
+		s.stats.begin(idx)
+		got := s.runAttempt(w, r, worker, id, reason, body)
+		s.stats.end(idx)
 		if got.clientGone {
 			return
 		}
@@ -63,32 +72,31 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 		writeUnavailable(w)
 		return
 	}
-	// a retry that also fails is 503 even when the worker said 429
-	if last.retryable && (attempts > 1 || last.status == 0) {
-		writeRoutingHeaders(w, id, last.worker.ID)
+	// every remaining worker rejected or failed; 503 even when the last worker said 429
+	if last.retryable {
+		writeRoutingHeaders(w, id, last.worker.ID, reason)
 		writeUnavailable(w)
 		return
 	}
-	s.writeBuffered(w, id, last.worker.ID, last)
+	s.writeBuffered(w, id, last.worker.ID, reason, last)
 }
 
-func (s *Server) chooseExcept(tried map[string]struct{}) (Worker, bool) {
-	n := len(s.cfg.Workers)
-	for range n {
-		i := s.rr.pick()
-		if !s.health.eligible(i) {
-			continue
-		}
-		worker := s.cfg.Workers[i]
-		if _, seen := tried[worker.ID]; seen {
-			continue
-		}
-		return worker, true
+func (s *Server) chooseExcept(tried map[string]struct{}) (Worker, int, bool) {
+	ids := make([]string, len(s.cfg.Workers))
+	eligible := make([]bool, len(s.cfg.Workers))
+	for i, w := range s.cfg.Workers {
+		ids[i] = w.ID
+		_, seen := tried[w.ID]
+		eligible[i] = s.health.eligible(i) && !seen
 	}
-	return Worker{}, false
+	i, ok := s.policy.choose(s.stats.snapshots(ids, eligible))
+	if !ok {
+		return Worker{}, 0, false
+	}
+	return s.cfg.Workers[i], i, true
 }
 
-func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worker, id string, body []byte) attempt {
+func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worker, id, reason string, body []byte) attempt {
 	out := attempt{worker: worker, header: make(http.Header)}
 	reqCtx, stopTTFB := withClockTimeout(r.Context(), s.clk, s.cfg.Timeouts.TimeToFirstByte)
 	defer stopTTFB()
@@ -132,7 +140,7 @@ func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worke
 	}
 
 	copyHeaders(w.Header(), up.Header, false)
-	writeRoutingHeaders(w, id, worker.ID)
+	writeRoutingHeaders(w, id, worker.ID, reason)
 	w.WriteHeader(up.StatusCode)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		out.committed = true
@@ -163,14 +171,14 @@ func (s *Server) observePrecommit(workerID string, got attempt) {
 	s.health.fail(workerID)
 }
 
-func (s *Server) writeBuffered(w http.ResponseWriter, id, workerID string, got attempt) {
+func (s *Server) writeBuffered(w http.ResponseWriter, id, workerID, reason string, got attempt) {
 	if got.status == 0 {
-		writeRoutingHeaders(w, id, workerID)
+		writeRoutingHeaders(w, id, workerID, reason)
 		writeUnavailable(w)
 		return
 	}
 	copyHeaders(w.Header(), got.header, false)
-	writeRoutingHeaders(w, id, workerID)
+	writeRoutingHeaders(w, id, workerID, reason)
 	w.WriteHeader(got.status)
 	_, _ = w.Write(got.body)
 }

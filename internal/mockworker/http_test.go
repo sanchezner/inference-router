@@ -273,6 +273,7 @@ func TestDieAfterDropsConnections(t *testing.T) {
 	resp := h.post(context.Background(), completion("x", 10, true))
 	defer resp.Body.Close()
 	r := bufio.NewReader(resp.Body)
+	chunks := 0
 	for {
 		ev, err := contract.ReadEvent(context.Background(), r)
 		if err != nil {
@@ -281,6 +282,12 @@ func TestDieAfterDropsConnections(t *testing.T) {
 		if ev.Kind == contract.KindDone {
 			t.Fatal("stream finished cleanly on a dead worker")
 		}
+		if ev.Kind == contract.KindChunk {
+			chunks++
+		}
+	}
+	if chunks != 3 {
+		t.Fatalf("chunks before death = %d, want 3", chunks)
 	}
 	<-h.w.Dead()
 	if _, err := h.srv.Client().Get(h.srv.URL + "/health"); err == nil {

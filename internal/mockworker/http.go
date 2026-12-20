@@ -158,15 +158,27 @@ func (w *Worker) collect(ctx context.Context, rw http.ResponseWriter, req contra
 }
 
 func (w *Worker) next(ctx context.Context, sr *request) ([]event, bool) {
-	select {
-	case <-sr.out.notify:
-		return sr.out.take(), true
-	case <-ctx.Done():
-		w.cancel(sr)
-		return nil, false
-	case <-w.stopped:
-		w.abandon(errStopped)
-		return nil, false
+	for {
+		// already produced tokens belong to the client even if the worker dies
+		// a select that races notify against stopped would drop them at random
+		if evs := sr.out.take(); len(evs) > 0 {
+			return evs, true
+		}
+		select {
+		case <-sr.out.notify:
+		case <-ctx.Done():
+			if evs := sr.out.take(); len(evs) > 0 {
+				return evs, true
+			}
+			w.cancel(sr)
+			return nil, false
+		case <-w.stopped:
+			if evs := sr.out.take(); len(evs) > 0 {
+				return evs, true
+			}
+			w.abandon(errStopped)
+			return nil, false
+		}
 	}
 }
 

@@ -23,12 +23,15 @@ const (
 const defaultShutdown = 5 * time.Second
 
 type Config struct {
-	Workers    []Worker
-	Timeouts   Timeouts
-	Health     Health
-	Policy     string
-	MaxRetries int
-	Shutdown   time.Duration
+	Workers       []Worker
+	Timeouts      Timeouts
+	Health        Health
+	Policy        string
+	MaxRetries    int
+	Shutdown      time.Duration
+	StatsInterval time.Duration
+	Load          LoadWeights
+	MaxInflight   int
 }
 
 // singular engine proc that may get work from the router
@@ -52,12 +55,25 @@ type Health struct {
 }
 
 type fileConfig struct {
-	Workers    []fileWorker `json:"workers"`
-	Timeouts   fileTimeouts `json:"timeouts"`
-	Health     fileHealth   `json:"health"`
-	Policy     string       `json:"policy"`
-	MaxRetries *int         `json:"max_retries"`
-	Shutdown   string       `json:"shutdown"`
+	Workers     []fileWorker `json:"workers"`
+	Timeouts    fileTimeouts `json:"timeouts"`
+	Health      fileHealth   `json:"health"`
+	Policy      string       `json:"policy"`
+	MaxRetries  *int         `json:"max_retries"`
+	Shutdown    string       `json:"shutdown"`
+	Stats       *fileStats   `json:"stats"`
+	Load        *fileLoad    `json:"load"`
+	MaxInflight *int         `json:"max_inflight"`
+}
+
+type fileStats struct {
+	Interval string `json:"interval"`
+}
+
+type fileLoad struct {
+	Queue    *float64 `json:"queue"`
+	Prefill  *float64 `json:"prefill"`
+	Pressure *float64 `json:"pressure"`
 }
 
 type fileWorker struct {
@@ -135,6 +151,27 @@ func Parse(b []byte) (Config, error) {
 			return Config{}, err
 		}
 	}
+	cfg.StatsInterval = cfg.Health.Interval
+	if raw.Stats != nil {
+		if cfg.StatsInterval, err = parseTimeout("stats.interval", raw.Stats.Interval); err != nil {
+			return Config{}, err
+		}
+	}
+	cfg.Load = defaultLoadWeights()
+	if raw.Load != nil {
+		if raw.Load.Queue != nil {
+			cfg.Load.Queue = *raw.Load.Queue
+		}
+		if raw.Load.Prefill != nil {
+			cfg.Load.Prefill = *raw.Load.Prefill
+		}
+		if raw.Load.Pressure != nil {
+			cfg.Load.Pressure = *raw.Load.Pressure
+		}
+	}
+	if raw.MaxInflight != nil {
+		cfg.MaxInflight = *raw.MaxInflight
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -184,14 +221,23 @@ func (c Config) Validate() error {
 	if c.Health.SuccessesToReinstate < 1 {
 		return errors.New("health.successes_to_reinstate must be >= 1")
 	}
-	if c.Policy != PolicyRoundRobin {
-		return fmt.Errorf("policy must be %q", PolicyRoundRobin)
+	if !knownPolicy(c.Policy) {
+		return fmt.Errorf("policy must be one of %q, %q, %q, %q", PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C)
 	}
 	if c.MaxRetries < 0 {
 		return errors.New("max_retries must be >= 0")
 	}
 	if c.Shutdown <= 0 {
 		return errors.New("shutdown must be > 0")
+	}
+	if c.StatsInterval <= 0 {
+		return errors.New("stats.interval must be > 0")
+	}
+	if c.Load.Queue < 0 || c.Load.Prefill < 0 || c.Load.Pressure < 0 {
+		return errors.New("load weights must be >= 0")
+	}
+	if c.MaxInflight < 0 {
+		return errors.New("max_inflight must be >= 0")
 	}
 	return nil
 }

@@ -10,16 +10,17 @@ import (
 type Server struct {
 	cfg    Config
 	client *http.Client
-	rr     *roundRobin
+	policy policy
 	clk    clock.Clock
 	health *pool
+	stats  *statsBoard
 }
 
 func New(cfg Config) (*Server, error) {
 	return newWithClock(cfg, clock.System{})
 }
 
-// tests can fire timeouts without sleeping.
+// New with a caller-supplied clock so tests can fire timeouts w/o sleeping
 func NewWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	return newWithClock(cfg, clk)
 }
@@ -35,18 +36,29 @@ func newWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
 	client := newUpstream(clk, cfg.Timeouts)
+	pol, err := newPolicy(cfg.Policy, len(cfg.Workers), cfg.Load, 1)
+	if err != nil {
+		return nil, err
+	}
 	return &Server{
 		cfg:    cfg,
 		client: client,
-		rr:     newRoundRobin(len(cfg.Workers)),
+		policy: pol,
 		clk:    clk,
 		health: newPool(cfg, clk, client),
+		stats:  newStatsBoard(cfg, clk, client),
 	}, nil
 }
 
-func (s *Server) Start() { s.health.Start() }
+func (s *Server) Start() {
+	s.health.Start()
+	s.stats.Start()
+}
 
-func (s *Server) Close() { s.health.Close() }
+func (s *Server) Close() {
+	s.health.Close()
+	s.stats.Close()
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

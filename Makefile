@@ -1,4 +1,4 @@
-.PHONY: check
+.PHONY: check bench-overhead
 
 check:
 	@files=$$(gofmt -l .); \
@@ -9,3 +9,6 @@ check:
 	fi
 	go vet ./...
 	go test -race ./...
+
+bench-overhead:
+	go run ./bench/overhead -out bench/results/2026-12-19-overhead.json

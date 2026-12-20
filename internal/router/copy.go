@@ -72,11 +72,11 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func writeRoutingHeaders(w http.ResponseWriter, id, workerID string) {
+func writeRoutingHeaders(w http.ResponseWriter, id, workerID, reason string) {
 	h := w.Header()
 	h.Set("X-Request-Id", id)
 	h.Set("X-Routed-To", workerID)
-	h.Set("X-Routing-Reason", PolicyRoundRobin)
+	h.Set("X-Routing-Reason", reason)
 }
 
 func upstreamRequest(ctx context.Context, in *http.Request, workerURL, id string, body []byte) (*http.Request, error) {
