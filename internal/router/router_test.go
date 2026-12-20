@@ -44,6 +44,9 @@ func TestAdminWorkersFromConfigFile(t *testing.T) {
 	if cfg.Timeouts != wantTimeouts {
 		t.Fatalf("timeouts = %+v", cfg.Timeouts)
 	}
+	if cfg.Shutdown != 5*time.Second {
+		t.Fatalf("shutdown default = %s", cfg.Shutdown)
+	}
 
 	srv := httptest.NewServer(mustServer(t, cfg).Handler())
 	t.Cleanup(srv.Close)
@@ -173,6 +176,8 @@ func TestParseRejects(t *testing.T) {
 		{"unknown policy", doc(validWorkers, validTimeouts, validHealth, `"policy":"leastload"`), "policy"},
 		{"empty policy", doc(validWorkers, validTimeouts, validHealth, `"policy":""`), "policy"},
 		{"negative retries", doc(validWorkers, validTimeouts, validHealth, validPolicy, `"max_retries":-1`), "max_retries"},
+		{"zero shutdown", doc(validWorkers, validTimeouts, validHealth, validPolicy, `"shutdown":"0s"`), "shutdown"},
+		{"bad shutdown", doc(validWorkers, validTimeouts, validHealth, validPolicy, `"shutdown":"soon"`), "shutdown"},
 		{"two objects", doc(validWorkers, validTimeouts, validHealth, validPolicy) + `{"workers":[]}`, "one JSON"},
 	}
 	for _, tc := range cases {
@@ -211,6 +216,16 @@ func mustServer(t *testing.T, cfg Config) *Server {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestParseShutdown(t *testing.T) {
+	cfg, err := Parse([]byte(doc(validWorkers, validTimeouts, validHealth, validPolicy, `"shutdown":"12s"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Shutdown != 12*time.Second {
+		t.Fatalf("shutdown = %s", cfg.Shutdown)
+	}
 }
 
 func decodeObject(t *testing.T, body []byte) map[string]json.RawMessage {

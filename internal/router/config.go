@@ -20,12 +20,15 @@ const (
 	StateDraining = "draining"
 )
 
+const defaultShutdown = 5 * time.Second
+
 type Config struct {
 	Workers    []Worker
 	Timeouts   Timeouts
 	Health     Health
 	Policy     string
 	MaxRetries int
+	Shutdown   time.Duration
 }
 
 // singular engine proc that may get work from the router
@@ -54,6 +57,7 @@ type fileConfig struct {
 	Health     fileHealth   `json:"health"`
 	Policy     string       `json:"policy"`
 	MaxRetries *int         `json:"max_retries"`
+	Shutdown   string       `json:"shutdown"`
 }
 
 type fileWorker struct {
@@ -125,6 +129,12 @@ func Parse(b []byte) (Config, error) {
 	if raw.MaxRetries != nil {
 		cfg.MaxRetries = *raw.MaxRetries
 	}
+	cfg.Shutdown = defaultShutdown
+	if raw.Shutdown != "" {
+		if cfg.Shutdown, err = parseTimeout("shutdown", raw.Shutdown); err != nil {
+			return Config{}, err
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -179,6 +189,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxRetries < 0 {
 		return errors.New("max_retries must be >= 0")
+	}
+	if c.Shutdown <= 0 {
+		return errors.New("shutdown must be > 0")
 	}
 	return nil
 }

@@ -19,6 +19,11 @@ func New(cfg Config) (*Server, error) {
 	return newWithClock(cfg, clock.System{})
 }
 
+// tests can fire timeouts without sleeping.
+func NewWithClock(cfg Config, clk clock.Clock) (*Server, error) {
+	return newWithClock(cfg, clk)
+}
+
 func newWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err

@@ -1,16 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/sanchezner/inference-router/internal/router"
 )
@@ -45,36 +42,14 @@ func run() error {
 	}
 	log.Printf("router listening on %s policy=%s workers=%d", ln.Addr(), cfg.Policy, len(cfg.Workers))
 
-	srv := &http.Server{
-		Handler:           rt.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(ln) }()
-
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
-
-	select {
-	case err := <-serveDone:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	case <-sigs:
-	}
-
-	log.Printf("shutting down")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	shutErr := srv.Shutdown(ctx)
-	serveErr := <-serveDone
-	if shutErr != nil {
-		return shutErr
-	}
-	if errors.Is(serveErr, http.ErrServerClosed) {
-		return nil
-	}
-	return serveErr
+	stop := make(chan struct{})
+	go func() {
+		<-sigs
+		log.Printf("shutting down")
+		close(stop)
+	}()
+	return router.Serve(ln, rt.Handler(), cfg.Shutdown, stop)
 }
