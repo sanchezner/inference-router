@@ -1,0 +1,33 @@
+{
+  "name": "W2",
+  "description": "heavy-tailed mix of long-prompt/short-output and short-prompt/long-output",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "classes": [
+    {
+      "name": "short",
+      "weight": 0.70,
+      "prompt_tokens": 32,
+      "max_tokens": 16
+    },
+    {
+      "name": "long_prompt",
+      "weight": 0.15,
+      "prompt_tokens": 512,
+      "max_tokens": 16
+    },
+    {
+      "name": "long_output",
+      "weight": 0.15,
+      "prompt_tokens": 32,
+      "max_tokens": 128
+    }
+  ],
+  "slo": {
+    "ttft_ms": 500,
+    "e2e_ms": 4000
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}
