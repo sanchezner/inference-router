@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -115,6 +116,8 @@ type sample struct {
 	itlMs     []float64
 	cached    int
 	promptTok int
+	predicted int
+	sawPrefix bool
 	lagMs     float64
 	finish    time.Time
 }
@@ -136,6 +139,7 @@ type summary struct {
 	E2E           percentiles    `json:"e2e_ms"`
 	ImbalanceCV   float64        `json:"imbalance_cv"`
 	CacheHitRate  float64        `json:"cache_hit_rate"`
+	Prediction    prediction     `json:"prediction"`
 	MaxLagMs      float64        `json:"max_lag_ms"`
 	RoutedTo      map[string]int `json:"routed_to"`
 	WindowS       float64        `json:"window_s"`
@@ -147,6 +151,17 @@ type percentiles struct {
 	P95 float64 `json:"p95"`
 	P99 float64 `json:"p99"`
 	N   int     `json:"n"`
+}
+
+// request-level agreement between X-Prefix-Chunks and cached_tokens.
+// A positive prediction is a hit when cached_tokens > 0, the same rule as the prefix index.
+type prediction struct {
+	Scored    bool    `json:"scored"`
+	TP        int     `json:"tp"`
+	FP        int     `json:"fp"`
+	FN        int     `json:"fn"`
+	Precision float64 `json:"precision"`
+	Recall    float64 `json:"recall"`
 }
 
 func replay(url string, rows []traceRow, warmup, window, drain time.Duration, ttftSLO, e2eSLO float64, workers int) (summary, error) {
@@ -215,6 +230,13 @@ func one(client *http.Client, url string, row traceRow, intended time.Time, lag 
 	defer resp.Body.Close()
 	out.status = resp.StatusCode
 	out.routedTo = resp.Header.Get("X-Routed-To")
+	if raw := resp.Header.Get("X-Prefix-Chunks"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err == nil && n >= 0 {
+			out.predicted = n
+			out.sawPrefix = true
+		}
+	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 		out.shed = true
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -283,6 +305,7 @@ func summarize(samples []sample, start time.Time, windowS, warmupS, ttftSLO, e2e
 	}
 	var ttft, e2e, itl []float64
 	var cached, promptTok int
+	var tp, fp, fn, scored int
 	var maxLag float64
 	good := 0
 	for _, s := range kept {
@@ -304,6 +327,17 @@ func summarize(samples []sample, start time.Time, windowS, warmupS, ttftSLO, e2e
 			itl = append(itl, s.itlMs...)
 			cached += s.cached
 			promptTok += s.promptTok
+			if s.sawPrefix {
+				scored++
+				switch {
+				case s.predicted > 0 && s.cached > 0:
+					tp++
+				case s.predicted > 0:
+					fp++
+				case s.cached > 0:
+					fn++
+				}
+			}
 			if s.ttftMs <= ttftSLO && s.e2eMs <= e2eSLO {
 				good++
 			}
@@ -334,6 +368,15 @@ func summarize(samples []sample, start time.Time, windowS, warmupS, ttftSLO, e2e
 	out.ImbalanceCV = coeffVar(out.RoutedTo)
 	if promptTok > 0 {
 		out.CacheHitRate = float64(cached) / float64(promptTok)
+	}
+	if scored > 0 {
+		out.Prediction = prediction{Scored: true, TP: tp, FP: fp, FN: fn}
+		if tp+fp > 0 {
+			out.Prediction.Precision = float64(tp) / float64(tp+fp)
+		}
+		if tp+fn > 0 {
+			out.Prediction.Recall = float64(tp) / float64(tp+fn)
+		}
 	}
 	out.MaxLagMs = maxLag
 	return out

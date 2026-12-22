@@ -14,15 +14,17 @@ const (
 )
 
 type attempt struct {
-	worker     Worker
-	status     int
-	header     http.Header
-	body       []byte
-	committed  bool
-	retryable  bool
-	clientGone bool
-	copyErr    error
-	usage      *contract.Usage
+	worker       Worker
+	status       int
+	header       http.Header
+	body         []byte
+	committed    bool
+	retryable    bool
+	clientGone   bool
+	copyErr      error
+	usage        *contract.Usage
+	prefixChunks int
+	reportPrefix bool
 }
 
 func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +49,7 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 	var last attempt
 	attempts := 0
 	reason := s.policy.reason()
+	reportPrefix := s.cfg.Policy == PolicyPrefixAware
 	text, feat := completionFeatures(body, s.cfg.Prefix.HashChars)
 
 	for attempts < maxAttempts {
@@ -69,7 +72,7 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 
 		s.stats.begin(idx)
-		got := s.runAttempt(w, r, worker, id, reason, body)
+		got := s.runAttempt(w, r, worker, id, reason, body, predicted, reportPrefix)
 		s.stats.end(idx)
 		if got.usage != nil && s.cfg.Policy == PolicyPrefixAware {
 			s.prefix.Feedback(worker.ID, predicted, got.usage.PromptTokensDetails.CachedTokens)
@@ -92,6 +95,7 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 	// every remaining worker rejected or failed; 503 even when the last worker said 429
 	if last.retryable {
 		writeRoutingHeaders(w, id, last.worker.ID, reason)
+		writePrefixChunks(w, last.prefixChunks, last.reportPrefix)
 		writeUnavailable(w)
 		return
 	}
@@ -126,8 +130,13 @@ func completionFeatures(body []byte, hashChars int) (string, Features) {
 	return text, Features{HasText: true, HashKey: prefixindex.HashPrefix(text, hashChars)}
 }
 
-func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worker, id, reason string, body []byte) attempt {
-	out := attempt{worker: worker, header: make(http.Header)}
+func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worker, id, reason string, body []byte, predicted int, reportPrefix bool) attempt {
+	out := attempt{
+		worker:       worker,
+		header:       make(http.Header),
+		prefixChunks: predicted,
+		reportPrefix: reportPrefix,
+	}
 	reqCtx, stopTTFB := withClockTimeout(r.Context(), s.clk, s.cfg.Timeouts.TimeToFirstByte)
 	defer stopTTFB()
 
@@ -171,6 +180,7 @@ func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worke
 
 	copyHeaders(w.Header(), up.Header, false)
 	writeRoutingHeaders(w, id, worker.ID, reason)
+	writePrefixChunks(w, out.prefixChunks, out.reportPrefix)
 	w.WriteHeader(up.StatusCode)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		out.committed = true
@@ -204,11 +214,13 @@ func (s *Server) observePrecommit(workerID string, got attempt) {
 func (s *Server) writeBuffered(w http.ResponseWriter, id, workerID, reason string, got attempt) {
 	if got.status == 0 {
 		writeRoutingHeaders(w, id, workerID, reason)
+		writePrefixChunks(w, got.prefixChunks, got.reportPrefix)
 		writeUnavailable(w)
 		return
 	}
 	copyHeaders(w.Header(), got.header, false)
 	writeRoutingHeaders(w, id, workerID, reason)
+	writePrefixChunks(w, got.prefixChunks, got.reportPrefix)
 	w.WriteHeader(got.status)
 	_, _ = w.Write(got.body)
 }

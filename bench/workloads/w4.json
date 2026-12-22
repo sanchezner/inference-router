@@ -1,0 +1,25 @@
+{
+  "name": "W4",
+  "description": "multi-turn sessions. Each turn appends text, so a later turn starts with the earlier prompt. Active sessions rotate after max_turns.",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "sharing": "session",
+  "sessions": 16,
+  "max_turns": 4,
+  "cache_blocks": 96,
+  "classes": [
+    {
+      "name": "turn",
+      "weight": 1.0,
+      "prompt_tokens": 32,
+      "max_tokens": 8
+    }
+  ],
+  "slo": {
+    "ttft_ms": 80,
+    "e2e_ms": 400
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}

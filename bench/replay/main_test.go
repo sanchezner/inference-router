@@ -31,6 +31,27 @@ func TestPercentileAndCV(t *testing.T) {
 	}
 }
 
+func TestPredictionScoresTheMeasurementWindow(t *testing.T) {
+	start := time.Now()
+	samples := []sample{
+		{kept: true, ok: true, sawPrefix: true, predicted: 4, cached: 32, promptTok: 80, ttftMs: 10, e2eMs: 40, finish: start.Add(time.Millisecond)},
+		{kept: true, ok: true, sawPrefix: true, predicted: 4, cached: 0, promptTok: 80, ttftMs: 12, e2eMs: 40, finish: start.Add(time.Millisecond)},
+		{kept: true, ok: true, sawPrefix: true, predicted: 0, cached: 16, promptTok: 80, ttftMs: 11, e2eMs: 40, finish: start.Add(time.Millisecond)},
+		{kept: true, ok: true, sawPrefix: true, predicted: 0, cached: 0, promptTok: 80, ttftMs: 9, e2eMs: 40, finish: start.Add(time.Millisecond)},
+		{kept: false, ok: true, sawPrefix: true, predicted: 4, cached: 32, promptTok: 80, ttftMs: 9, e2eMs: 40, finish: start.Add(time.Millisecond)},
+	}
+	got := summarize(samples, start, 1, 0, 1000, 1000, 1)
+	if !got.Prediction.Scored || got.Prediction.TP != 1 || got.Prediction.FP != 1 || got.Prediction.FN != 1 {
+		t.Fatalf("prediction = %+v", got.Prediction)
+	}
+	if got.Prediction.Precision != 0.5 || got.Prediction.Recall != 0.5 {
+		t.Fatalf("precision %v recall %v", got.Prediction.Precision, got.Prediction.Recall)
+	}
+	if got.CacheHitRate <= 0 {
+		t.Fatalf("cache hit rate = %v", got.CacheHitRate)
+	}
+}
+
 func TestReplayAgainstRouter(t *testing.T) {
 	mockURL, stopMock := startMock(t)
 	defer stopMock()

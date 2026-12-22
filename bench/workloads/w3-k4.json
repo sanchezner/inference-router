@@ -1,0 +1,26 @@
+{
+  "name": "W3-K4",
+  "description": "K=4 shared prefixes, Zipf s=1, unique tails. The prefix cache holds about four of them.",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "sharing": "prefix",
+  "prefixes": 4,
+  "zipf": 1.0,
+  "prefix_tokens": 64,
+  "cache_blocks": 16,
+  "classes": [
+    {
+      "name": "shared",
+      "weight": 1.0,
+      "prompt_tokens": 80,
+      "max_tokens": 8
+    }
+  ],
+  "slo": {
+    "ttft_ms": 80,
+    "e2e_ms": 400
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}

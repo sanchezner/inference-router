@@ -1,0 +1,23 @@
+{
+  "name": "W5",
+  "description": "no-sharing control. Every prompt is unique, same length as W3.",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "sharing": "unique",
+  "cache_blocks": 16,
+  "classes": [
+    {
+      "name": "unique",
+      "weight": 1.0,
+      "prompt_tokens": 80,
+      "max_tokens": 8
+    }
+  ],
+  "slo": {
+    "ttft_ms": 80,
+    "e2e_ms": 400
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}

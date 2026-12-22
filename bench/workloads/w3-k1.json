@@ -1,0 +1,26 @@
+{
+  "name": "W3-K1",
+  "description": "one shared prefix and a unique tail. Zipf with K=1 is a single prefix.",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "sharing": "prefix",
+  "prefixes": 1,
+  "zipf": 1.0,
+  "prefix_tokens": 64,
+  "cache_blocks": 16,
+  "classes": [
+    {
+      "name": "shared",
+      "weight": 1.0,
+      "prompt_tokens": 80,
+      "max_tokens": 8
+    }
+  ],
+  "slo": {
+    "ttft_ms": 80,
+    "e2e_ms": 400
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="360.0" y="24" text-anchor="middle" font-size="16" font-family="sans-serif">W4 policies (mock-uncalibrated)</text>
+<text x="16" y="210.0" transform="rotate(-90 16 210.0)" text-anchor="middle" font-size="12" font-family="sans-serif">token cache-hit rate</text>
+<text x="360.0" y="408" text-anchor="middle" font-size="12" font-family="sans-serif">offered load as a fraction of measured capacity</text>
+<line x1="70" y1="40" x2="70" y2="370" stroke="#222"/>
+<line x1="70" y1="370" x2="700" y2="370" stroke="#222"/>
+<line x1="70" y1="370.0" x2="700" y2="370.0" stroke="#eee"/>
+<text x="62" y="374.0" text-anchor="end" font-size="11" font-family="sans-serif">0</text>
+<line x1="70" y1="287.5" x2="700" y2="287.5" stroke="#eee"/>
+<text x="62" y="291.5" text-anchor="end" font-size="11" font-family="sans-serif">0.145</text>
+<line x1="70" y1="205.0" x2="700" y2="205.0" stroke="#eee"/>
+<text x="62" y="209.0" text-anchor="end" font-size="11" font-family="sans-serif">0.289</text>
+<line x1="70" y1="122.5" x2="700" y2="122.5" stroke="#eee"/>
+<text x="62" y="126.5" text-anchor="end" font-size="11" font-family="sans-serif">0.434</text>
+<line x1="70" y1="40.0" x2="700" y2="40.0" stroke="#eee"/>
+<text x="62" y="44.0" text-anchor="end" font-size="11" font-family="sans-serif">0.579</text>
+<polyline fill="none" stroke="#1f4e79" stroke-width="2" points="70.0,71.2 340.0,86.1 565.0,88.5 700.0,137.5"/>
+<circle cx="70.0" cy="71.2" r="3" fill="#1f4e79"/>
+<circle cx="340.0" cy="86.1" r="3" fill="#1f4e79"/>
+<circle cx="565.0" cy="88.5" r="3" fill="#1f4e79"/>
+<circle cx="700.0" cy="137.5" r="3" fill="#1f4e79"/>
+<rect x="530" y="48" width="10" height="10" fill="#1f4e79"/>
+<text x="546" y="58" font-size="12" font-family="sans-serif">roundrobin</text>
+<polyline fill="none" stroke="#2f6f4e" stroke-width="2" points="70.0,243.3 340.0,261.2 565.0,287.9 700.0,291.2"/>
+<circle cx="70.0" cy="243.3" r="3" fill="#2f6f4e"/>
+<circle cx="340.0" cy="261.2" r="3" fill="#2f6f4e"/>
+<circle cx="565.0" cy="287.9" r="3" fill="#2f6f4e"/>
+<circle cx="700.0" cy="291.2" r="3" fill="#2f6f4e"/>
+<rect x="530" y="64" width="10" height="10" fill="#2f6f4e"/>
+<text x="546" y="74" font-size="12" font-family="sans-serif">leastload</text>
+<polyline fill="none" stroke="#b85c38" stroke-width="2" points="70.0,73.6 340.0,71.5 565.0,92.1 700.0,118.6"/>
+<circle cx="70.0" cy="73.6" r="3" fill="#b85c38"/>
+<circle cx="340.0" cy="71.5" r="3" fill="#b85c38"/>
+<circle cx="565.0" cy="92.1" r="3" fill="#b85c38"/>
+<circle cx="700.0" cy="118.6" r="3" fill="#b85c38"/>
+<rect x="530" y="80" width="10" height="10" fill="#b85c38"/>
+<text x="546" y="90" font-size="12" font-family="sans-serif">consistenthash</text>
+<polyline fill="none" stroke="#6b4c9a" stroke-width="2" points="70.0,70.0 340.0,101.8 565.0,161.9 700.0,170.7"/>
+<circle cx="70.0" cy="70.0" r="3" fill="#6b4c9a"/>
+<circle cx="340.0" cy="101.8" r="3" fill="#6b4c9a"/>
+<circle cx="565.0" cy="161.9" r="3" fill="#6b4c9a"/>
+<circle cx="700.0" cy="170.7" r="3" fill="#6b4c9a"/>
+<rect x="530" y="96" width="10" height="10" fill="#6b4c9a"/>
+<text x="546" y="106" font-size="12" font-family="sans-serif">prefixaware</text>
+<text x="70.0" y="388" text-anchor="middle" font-size="11" font-family="sans-serif">0.40</text>
+<text x="340.0" y="388" text-anchor="middle" font-size="11" font-family="sans-serif">0.70</text>
+<text x="565.0" y="388" text-anchor="middle" font-size="11" font-family="sans-serif">0.95</text>
+<text x="700.0" y="388" text-anchor="middle" font-size="11" font-family="sans-serif">1.10</text>
+</svg>

@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +78,17 @@ func writeRoutingHeaders(w http.ResponseWriter, id, workerID, reason string) {
 	h.Set("X-Request-Id", id)
 	h.Set("X-Routed-To", workerID)
 	h.Set("X-Routing-Reason", reason)
+}
+
+// predicted leading chunks for this attempt; other policies omit it, so a zero is a real miss and not "this policy doesnt predict"
+func writePrefixChunks(w http.ResponseWriter, chunks int, report bool) {
+	if !report {
+		return
+	}
+	if chunks < 0 {
+		chunks = 0
+	}
+	w.Header().Set("X-Prefix-Chunks", strconv.Itoa(chunks))
 }
 
 func upstreamRequest(ctx context.Context, in *http.Request, workerURL, id string, body []byte) (*http.Request, error) {

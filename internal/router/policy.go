@@ -23,7 +23,7 @@ type Snapshot struct {
 	PendingPrefill int
 	BlockPressure  float64
 	StatsOK        bool
-	PrefixChunks int // longest live match for this worker
+	PrefixChunks   int // longest live match for this worker
 }
 
 // what the router learned from the request body

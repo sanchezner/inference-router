@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,13 +190,20 @@ func TestPrefixFeedbackSeesCachedTokens(t *testing.T) {
 
 	prompt := strings.Repeat("ab", 128)
 	body := promptBody(t, prompt, true)
-	first := completeStream(t, lw, rt.URL, body)
+	first, firstChunks := completeStream(t, lw, rt.URL, body)
 	if got := cachedTokens(first); got != 0 {
 		t.Fatalf("first cached_tokens = %d", got)
 	}
-	second := completeStream(t, lw, rt.URL, body)
+	if firstChunks != "0" {
+		t.Fatalf("first X-Prefix-Chunks = %q", firstChunks)
+	}
+	second, secondChunks := completeStream(t, lw, rt.URL, body)
 	if got := cachedTokens(second); got == 0 {
 		t.Fatal("repeat missed the mock cache")
+	}
+	n, err := strconv.Atoi(secondChunks)
+	if err != nil || n < 1 {
+		t.Fatalf("second X-Prefix-Chunks = %q", secondChunks)
 	}
 	if got := s.prefix.Precision("w0"); got.TP < 1 {
 		t.Fatalf("precision = %+v", got)
@@ -366,11 +374,12 @@ func promptBody(t *testing.T, prompt string, stream bool) string {
 	return string(b)
 }
 
-func completeStream(t *testing.T, lw *liveWorker, base, body string) []contract.Event {
+func completeStream(t *testing.T, lw *liveWorker, base, body string) ([]contract.Event, string) {
 	t.Helper()
 	type result struct {
-		raw []byte
-		err error
+		raw    []byte
+		chunks string
+		err    error
 	}
 	ch := make(chan result, 1)
 	go func() {
@@ -380,11 +389,12 @@ func completeStream(t *testing.T, lw *liveWorker, base, body string) []contract.
 			return
 		}
 		defer resp.Body.Close()
+		chunks := resp.Header.Get("X-Prefix-Chunks")
 		raw, err := io.ReadAll(resp.Body)
 		if err == nil && resp.StatusCode != http.StatusOK {
 			err = fmt.Errorf("status %d %s", resp.StatusCode, raw)
 		}
-		ch <- result{raw: raw, err: err}
+		ch <- result{raw: raw, chunks: chunks, err: err}
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -393,7 +403,7 @@ func completeStream(t *testing.T, lw *liveWorker, base, body string) []contract.
 			if r.err != nil {
 				t.Fatal(r.err)
 			}
-			return parseEvents(t, r.raw)
+			return parseEvents(t, r.raw), r.chunks
 		default:
 		}
 		if time.Now().After(deadline) {
