@@ -118,6 +118,30 @@ func TestSharedPrefixFindsTheEarlierWorker(t *testing.T) {
 	}
 }
 
+func TestGrownPromptMatchesAStoredPartialChunk(t *testing.T) {
+	x := mustIndex(t, 8, 100, time.Hour)
+	now := time.Unix(1_700_000_000, 0)
+	x.Note("a", "abcd", now)
+	if got := x.Lookup("abcdefgh", now)["a"]; got != 1 {
+		t.Fatalf("grown prompt match = %d, want 1", got)
+	}
+	if got := x.Lookup("ab", now)["a"]; got != 1 {
+		t.Fatalf("shorter prompt match = %d, want 1", got)
+	}
+	if x.Lookup("abzz", now)["a"] != 0 {
+		t.Fatal("diverging prompt matched")
+	}
+}
+
+func TestShorterQueryMatchesALongerStoredChunk(t *testing.T) {
+	x := mustIndex(t, 8, 100, time.Hour)
+	now := time.Unix(1_700_000_000, 0)
+	x.Note("a", "abcdefgh", now)
+	if got := x.Lookup("abcd", now)["a"]; got != 1 {
+		t.Fatalf("prefix query match = %d, want 1", got)
+	}
+}
+
 func mustIndex(t *testing.T, chunk, nodes int, ttl time.Duration) *Index {
 	t.Helper()
 	x, err := New(chunk, nodes, ttl)
@@ -144,14 +168,9 @@ func noteNaive(m map[string]map[string]time.Time, text, worker string, at time.T
 }
 
 func naiveLookup(m map[string]map[string]time.Time, text string, chunk int, now time.Time, ttl time.Duration) map[string]int {
-	q := chunks(text, chunk)
 	hits := map[string]int{}
 	for stored, workers := range m {
-		p := chunks(stored, chunk)
-		share := 0
-		for share < len(q) && share < len(p) && q[share] == p[share] {
-			share++
-		}
+		share := chunkShare(stored, text, chunk)
 		if share == 0 {
 			continue
 		}
@@ -165,6 +184,38 @@ func naiveLookup(m map[string]map[string]time.Time, text string, chunk int, now 
 		}
 	}
 	return hits
+}
+
+func chunkShare(stored, query string, chunk int) int {
+	s := []byte(stored)
+	q := []byte(query)
+	i := 0
+	n := 0
+	for i < len(s) && i < len(q) {
+		sp := s[i:min(i+chunk, len(s))]
+		qp := q[i:min(i+chunk, len(q))]
+		if !(hasPrefix(qp, sp) || hasPrefix(sp, qp)) {
+			break
+		}
+		n++
+		if len(sp) < chunk || len(qp) < chunk {
+			break
+		}
+		i += chunk
+	}
+	return n
+}
+
+func hasPrefix(b, prefix []byte) bool {
+	if len(prefix) > len(b) {
+		return false
+	}
+	for i := range prefix {
+		if b[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func sameHits(a, b map[string]int) bool {

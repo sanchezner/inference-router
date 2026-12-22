@@ -32,9 +32,10 @@ RULE = (
     "On W3-K4, tuning seed 1, load 0.70, N=4: sweep affinity_slack at "
     "chunk_chars 64 and pick the lowest TTFT p50, then higher cache-hit rate, "
     "then lower imbalance. Sweep chunk_chars at that slack and drop any chunk "
-    "with prediction precision under 0.5 when another candidate is at least 0.5, "
-    "then apply the same score. Report other seeds at the chosen pair. "
-    "The two sweeps are sequential, not a full factorial."
+    "whose W4 prediction recall is below 1 when another candidate is 1, then "
+    "drop any chunk with prediction precision under 0.5 when another candidate "
+    "is at least 0.5, then apply the same score. Report other seeds at the "
+    "chosen pair. The two sweeps are sequential, not a full factorial."
 )
 
 
@@ -313,9 +314,17 @@ def choose_slack(runs: list[dict]) -> float:
     return float(min(runs, key=better)["affinity_slack"])
 
 
-def choose_chunk(runs: list[dict]) -> int:
-    precise = [run for run in runs if float(run.get("prediction", {}).get("precision", 0)) >= 0.5]
-    pool = precise or runs
+def choose_chunk(runs: list[dict], w4_runs: list[dict]) -> int:
+    recall = {
+        int(run["chunk_chars"]): float(run.get("prediction", {}).get("recall", 0))
+        for run in w4_runs
+    }
+    pool = runs
+    if any(value >= 1 for value in recall.values()):
+        kept = [run for run in pool if recall.get(int(run["chunk_chars"]), 0) >= 1]
+        pool = kept or pool
+    precise = [run for run in pool if float(run.get("prediction", {}).get("precision", 0)) >= 0.5]
+    pool = precise or pool
     return int(min(pool, key=better)["chunk_chars"])
 
 
@@ -598,7 +607,14 @@ def run_sweep(args: argparse.Namespace) -> dict:
         ]
         if len({run["chunk_chars"] for run in chunk_runs}) < len(chunks):
             raise RuntimeError("chunk sweep did not cover every candidate")
-        chunk = choose_chunk(chunk_runs)
+        w4_chunk_runs = [
+            run
+            for run in result["runs"]
+            if run["phase"] == "chunk" and run["workload"] == "W4" and run["affinity_slack"] == slack
+        ]
+        if not args.quick and len({run["chunk_chars"] for run in w4_chunk_runs}) < len(chunks):
+            raise RuntimeError("W4 chunk sweep did not cover every candidate")
+        chunk = choose_chunk(chunk_runs, w4_chunk_runs)
         result["chosen_chunk_chars"] = chunk
         result["chosen_affinity_slack"] = slack
         print(f"chosen chunk_chars={chunk} affinity_slack={slack}", flush=True)
@@ -631,7 +647,7 @@ def run_sweep(args: argparse.Namespace) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "bench" / "results" / "2026-12-21-prefix.json")
+    parser.add_argument("--out", type=Path, default=ROOT / "bench" / "results" / "2026-12-22-prefix.json")
     parser.add_argument("--time-scale", type=float, default=1.0)
     parser.add_argument("--quick", action="store_true", help="tiny sweep for smoke-testing the harness")
     parser.add_argument("--resume", action="store_true", help="continue a checkpointed result file")

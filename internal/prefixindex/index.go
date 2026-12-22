@@ -1,6 +1,7 @@
 package prefixindex
 
 import (
+	"bytes"
 	"container/list"
 	"errors"
 	"sync"
@@ -44,6 +45,7 @@ type Index struct {
 
 type node struct {
 	hash     uint64
+	piece    []byte
 	parent   *node
 	children map[uint64]*node
 	seen     map[string]time.Time
@@ -72,25 +74,49 @@ func (x *Index) Lookup(text string, now time.Time) map[string]int {
 	hits := make(map[string]int)
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	n := x.root
-	x.touch(n)
-	for i, h := range hashChain(text, x.chunk) {
-		child := n.children[h]
-		if child == nil {
-			break
-		}
+	x.touch(x.root)
+	x.walk(x.root, []byte(text), 0, now, hits)
+	return hits
+}
+
+func (x *Index) walk(n *node, rest []byte, matched int, now time.Time, hits map[string]int) {
+	if len(rest) == 0 {
+		return
+	}
+	for _, child := range n.children {
 		x.prune(child, now)
 		if len(child.seen) == 0 && len(child.children) == 0 {
 			x.unlink(child)
-			break
+			continue
 		}
 		x.touch(child)
-		for w := range child.seen {
-			hits[w] = i + 1
+		take, full, ok := pieceMatch(child.piece, rest)
+		if !ok {
+			continue
 		}
-		n = child
+		next := matched + 1
+		for w := range child.seen {
+			if next > hits[w] {
+				hits[w] = next
+			}
+		}
+		if full {
+			x.walk(child, rest[take:], next, now, hits)
+		}
 	}
-	return hits
+}
+
+func pieceMatch(piece, rest []byte) (int, bool, bool) {
+	if len(piece) == 0 || len(rest) == 0 {
+		return 0, false, false
+	}
+	if bytes.HasPrefix(rest, piece) {
+		return len(piece), true, true
+	}
+	if bytes.HasPrefix(piece, rest) {
+		return len(rest), false, true
+	}
+	return 0, false, false
 }
 
 // records that worker was sent text
@@ -98,6 +124,7 @@ func (x *Index) Note(worker, text string, now time.Time) {
 	if worker == "" {
 		return
 	}
+	pieces := chunks(text, x.chunk)
 	chain := hashChain(text, x.chunk)
 	if len(chain) == 0 {
 		return
@@ -106,7 +133,7 @@ func (x *Index) Note(worker, text string, now time.Time) {
 	defer x.mu.Unlock()
 	n := x.root
 	x.touch(n)
-	for _, h := range chain {
+	for i, h := range chain {
 		child := n.children[h]
 		if child == nil {
 			if x.nodes >= x.max && !x.evictOne(n) {
@@ -114,6 +141,7 @@ func (x *Index) Note(worker, text string, now time.Time) {
 			}
 			child = &node{
 				hash:     h,
+				piece:    []byte(pieces[i]),
 				parent:   n,
 				children: map[uint64]*node{},
 				seen:     map[string]time.Time{},

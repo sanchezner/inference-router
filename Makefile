@@ -19,4 +19,4 @@ bench-policies:
 
 bench-prefix:
 	python3 bench/scripts/make_trace.py --self-check
-	python3 bench/scripts/run_prefix.py --resume --out bench/results/2026-12-21-prefix.json
+	python3 bench/scripts/run_prefix.py --resume --out bench/results/2026-12-22-prefix.json
