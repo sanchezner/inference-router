@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/sanchezner/inference-router/internal/clock"
+	"github.com/sanchezner/inference-router/internal/prefixindex"
 )
 
 type Server struct {
@@ -14,6 +15,7 @@ type Server struct {
 	clk    clock.Clock
 	health *pool
 	stats  *statsBoard
+	prefix *prefixindex.Index
 }
 
 func New(cfg Config) (*Server, error) {
@@ -36,18 +38,31 @@ func newWithClock(cfg Config, clk clock.Clock) (*Server, error) {
 	copy(workers, cfg.Workers)
 	cfg.Workers = workers
 	client := newUpstream(clk, cfg.Timeouts)
-	pol, err := newPolicy(cfg.Policy, len(cfg.Workers), cfg.Load, 1)
+	pol, err := newPolicy(cfg.Policy, len(cfg.Workers), cfg.Load, cfg.Prefix, 1)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{
+	idx, err := prefixindex.New(cfg.Prefix.ChunkChars, cfg.Prefix.MaxNodes, cfg.Prefix.TTL)
+	if err != nil {
+		return nil, err
+	}
+	stats := newStatsBoard(cfg, clk, client)
+	srv := &Server{
 		cfg:    cfg,
 		client: client,
 		policy: pol,
 		clk:    clk,
 		health: newPool(cfg, clk, client),
-		stats:  newStatsBoard(cfg, clk, client),
-	}, nil
+		stats:  stats,
+		prefix: idx,
+	}
+	stats.onRestart = func(i int) {
+		if i < 0 || i >= len(srv.cfg.Workers) {
+			return
+		}
+		srv.prefix.Drop(srv.cfg.Workers[i].ID)
+	}
+	return srv, nil
 }
 
 func (s *Server) Start() {

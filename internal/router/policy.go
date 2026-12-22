@@ -7,9 +7,11 @@ import (
 )
 
 const (
-	PolicyLeastInflight = "leastinflight"
-	PolicyLeastLoad     = "leastload"
-	PolicyP2C           = "p2c"
+	PolicyLeastInflight  = "leastinflight"
+	PolicyLeastLoad      = "leastload"
+	PolicyP2C            = "p2c"
+	PolicyConsistentHash = "consistenthash"
+	PolicyPrefixAware    = "prefixaware"
 )
 
 // what a policy may see; no I/O and doesnt look at router state
@@ -21,6 +23,13 @@ type Snapshot struct {
 	PendingPrefill int
 	BlockPressure  float64
 	StatsOK        bool
+	PrefixChunks int // longest live match for this worker
+}
+
+// what the router learned from the request body
+type Features struct {
+	HasText bool
+	HashKey uint64
 }
 
 // turns a snapshot into a score where lower is quieter
@@ -36,19 +45,24 @@ func defaultLoadWeights() LoadWeights {
 
 func knownPolicy(name string) bool {
 	switch name {
-	case PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C:
+	case PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C, PolicyConsistentHash, PolicyPrefixAware:
 		return true
 	default:
 		return false
 	}
 }
 
+func policyNames() string {
+	return fmt.Sprintf("%q, %q, %q, %q, %q, %q",
+		PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C, PolicyConsistentHash, PolicyPrefixAware)
+}
+
 type policy interface {
-	choose(snaps []Snapshot) (int, bool)
+	choose(snaps []Snapshot, feat Features) (int, bool)
 	reason() string
 }
 
-func newPolicy(name string, n int, weights LoadWeights, seed uint64) (policy, error) {
+func newPolicy(name string, n int, weights LoadWeights, prefix Prefix, seed uint64) (policy, error) {
 	switch name {
 	case PolicyRoundRobin:
 		return &roundRobinPolicy{rr: newRoundRobin(n)}, nil
@@ -58,8 +72,12 @@ func newPolicy(name string, n int, weights LoadWeights, seed uint64) (policy, er
 		return leastLoadPolicy{weights: weights}, nil
 	case PolicyP2C:
 		return &p2cPolicy{weights: weights, rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}, nil
+	case PolicyConsistentHash:
+		return consistentHashPolicy{weights: weights}, nil
+	case PolicyPrefixAware:
+		return prefixAwarePolicy{weights: weights, minMatch: prefix.MinMatch, slack: prefix.AffinitySlack}, nil
 	default:
-		return nil, fmt.Errorf("policy must be one of %q, %q, %q, %q", PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C)
+		return nil, fmt.Errorf("policy must be one of %s", policyNames())
 	}
 }
 
@@ -69,7 +87,7 @@ type roundRobinPolicy struct {
 
 func (p *roundRobinPolicy) reason() string { return PolicyRoundRobin }
 
-func (p *roundRobinPolicy) choose(snaps []Snapshot) (int, bool) {
+func (p *roundRobinPolicy) choose(snaps []Snapshot, _ Features) (int, bool) {
 	n := len(snaps)
 	for range n {
 		i := p.rr.pick()
@@ -84,7 +102,7 @@ type leastInflightPolicy struct{}
 
 func (leastInflightPolicy) reason() string { return PolicyLeastInflight }
 
-func (leastInflightPolicy) choose(snaps []Snapshot) (int, bool) {
+func (leastInflightPolicy) choose(snaps []Snapshot, _ Features) (int, bool) {
 	return pickBest(snaps, func(s Snapshot) float64 { return float64(s.Inflight) })
 }
 
@@ -94,7 +112,7 @@ type leastLoadPolicy struct {
 
 func (p leastLoadPolicy) reason() string { return PolicyLeastLoad }
 
-func (p leastLoadPolicy) choose(snaps []Snapshot) (int, bool) {
+func (p leastLoadPolicy) choose(snaps []Snapshot, _ Features) (int, bool) {
 	return pickBest(snaps, func(s Snapshot) float64 { return loadScore(s, p.weights) })
 }
 
@@ -106,7 +124,7 @@ type p2cPolicy struct {
 
 func (p *p2cPolicy) reason() string { return PolicyP2C }
 
-func (p *p2cPolicy) choose(snaps []Snapshot) (int, bool) {
+func (p *p2cPolicy) choose(snaps []Snapshot, _ Features) (int, bool) {
 	var eligible []int
 	for i, s := range snaps {
 		if s.Eligible {

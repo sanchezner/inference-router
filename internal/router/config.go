@@ -32,6 +32,16 @@ type Config struct {
 	StatsInterval time.Duration
 	Load          LoadWeights
 	MaxInflight   int
+	Prefix        Prefix
+}
+
+type Prefix struct {
+	ChunkChars    int
+	MinMatch      int
+	AffinitySlack float64
+	MaxNodes      int
+	TTL           time.Duration
+	HashChars     int
 }
 
 // singular engine proc that may get work from the router
@@ -64,6 +74,16 @@ type fileConfig struct {
 	Stats       *fileStats   `json:"stats"`
 	Load        *fileLoad    `json:"load"`
 	MaxInflight *int         `json:"max_inflight"`
+	Prefix      *filePrefix  `json:"prefix"`
+}
+
+type filePrefix struct {
+	ChunkChars    *int     `json:"chunk_chars"`
+	MinMatch      *int     `json:"min_match"`
+	AffinitySlack *float64 `json:"affinity_slack"`
+	MaxNodes      *int     `json:"max_nodes"`
+	TTL           string   `json:"ttl"`
+	HashChars     *int     `json:"hash_chars"`
 }
 
 type fileStats struct {
@@ -172,6 +192,29 @@ func Parse(b []byte) (Config, error) {
 	if raw.MaxInflight != nil {
 		cfg.MaxInflight = *raw.MaxInflight
 	}
+	cfg.Prefix = defaultPrefix()
+	if raw.Prefix != nil {
+		if raw.Prefix.ChunkChars != nil {
+			cfg.Prefix.ChunkChars = *raw.Prefix.ChunkChars
+		}
+		if raw.Prefix.MinMatch != nil {
+			cfg.Prefix.MinMatch = *raw.Prefix.MinMatch
+		}
+		if raw.Prefix.AffinitySlack != nil {
+			cfg.Prefix.AffinitySlack = *raw.Prefix.AffinitySlack
+		}
+		if raw.Prefix.MaxNodes != nil {
+			cfg.Prefix.MaxNodes = *raw.Prefix.MaxNodes
+		}
+		if raw.Prefix.TTL != "" {
+			if cfg.Prefix.TTL, err = parseTimeout("prefix.ttl", raw.Prefix.TTL); err != nil {
+				return Config{}, err
+			}
+		}
+		if raw.Prefix.HashChars != nil {
+			cfg.Prefix.HashChars = *raw.Prefix.HashChars
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -222,7 +265,7 @@ func (c Config) Validate() error {
 		return errors.New("health.successes_to_reinstate must be >= 1")
 	}
 	if !knownPolicy(c.Policy) {
-		return fmt.Errorf("policy must be one of %q, %q, %q, %q", PolicyRoundRobin, PolicyLeastInflight, PolicyLeastLoad, PolicyP2C)
+		return fmt.Errorf("policy must be one of %s", policyNames())
 	}
 	if c.MaxRetries < 0 {
 		return errors.New("max_retries must be >= 0")
@@ -239,7 +282,36 @@ func (c Config) Validate() error {
 	if c.MaxInflight < 0 {
 		return errors.New("max_inflight must be >= 0")
 	}
+	if c.Prefix.ChunkChars < 1 {
+		return errors.New("prefix.chunk_chars must be >= 1")
+	}
+	if c.Prefix.MinMatch < 1 {
+		return errors.New("prefix.min_match must be >= 1")
+	}
+	if c.Prefix.AffinitySlack < 0 {
+		return errors.New("prefix.affinity_slack must be >= 0")
+	}
+	if c.Prefix.MaxNodes < 1 {
+		return errors.New("prefix.max_nodes must be >= 1")
+	}
+	if c.Prefix.TTL <= 0 {
+		return errors.New("prefix.ttl must be > 0")
+	}
+	if c.Prefix.HashChars < 1 {
+		return errors.New("prefix.hash_chars must be >= 1")
+	}
 	return nil
+}
+
+func defaultPrefix() Prefix {
+	return Prefix{
+		ChunkChars:    64,
+		MinMatch:      1,
+		AffinitySlack: 0,
+		MaxNodes:      8192,
+		TTL:           10 * time.Minute,
+		HashChars:     256,
+	}
 }
 
 func validateOrigin(raw string) error {

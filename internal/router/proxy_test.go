@@ -28,7 +28,8 @@ func TestCopyFlushesEachEvent(t *testing.T) {
 	dst := &flushBody{snaps: make(chan string)}
 	errc := make(chan error, 1)
 	go func() {
-		errc <- copySSE(context.Background(), clock.System{}, time.Hour, dst, strings.NewReader(strings.Join(frames, "")), func() {})
+		_, err := copySSE(context.Background(), clock.System{}, time.Hour, dst, strings.NewReader(strings.Join(frames, "")), func() {})
+		errc <- err
 	}()
 
 	var body string
@@ -555,7 +556,8 @@ func TestBlockedUpstreamReadReturnsOnCancel(t *testing.T) {
 		}
 	}()
 	go func() {
-		errc <- copySSE(ctx, clk, time.Hour, dst, pr, func() {})
+		_, err := copySSE(ctx, clk, time.Hour, dst, pr, func() {})
+		errc <- err
 	}()
 
 	select {

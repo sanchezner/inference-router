@@ -139,11 +139,12 @@ func eventStream(v string) bool {
 	return err == nil && mt == "text/event-stream"
 }
 
-func copySSE(ctx context.Context, clk clock.Clock, idle time.Duration, dst http.ResponseWriter, src io.Reader, stopTTFB func()) error {
+func copySSE(ctx context.Context, clk clock.Clock, idle time.Duration, dst http.ResponseWriter, src io.Reader, stopTTFB func()) (*contract.Usage, error) {
 	rc := http.NewResponseController(dst)
 	in := bufio.NewReader(src)
 	closeSrc := closerFunc(src)
 	first := true
+	var usage *contract.Usage
 	for {
 		var frame []byte
 		var err error
@@ -154,27 +155,31 @@ func copySSE(ctx context.Context, clk clock.Clock, idle time.Duration, dst http.
 			frame, err = watchIdle(ctx, clk, idle, closeSrc, read)
 		}
 		if err == io.EOF {
-			return nil
+			return usage, nil
 		}
 		if err != nil {
-			return err
+			return usage, err
 		}
 		if first {
 			stopTTFB()
 			first = false
 		}
+		if u := usageFromFrame(frame); u != nil {
+			usage = u
+		}
 		if _, err := writeAll(dst, frame); err != nil {
-			return err
+			return usage, err
 		}
 		if err := rc.Flush(); err != nil {
-			return err
+			return usage, err
 		}
 	}
 }
 
-func copyRaw(ctx context.Context, clk clock.Clock, idle time.Duration, dst io.Writer, src io.Reader, stopTTFB func()) error {
+func copyRaw(ctx context.Context, clk clock.Clock, idle time.Duration, dst io.Writer, src io.Reader, stopTTFB func()) (*contract.Usage, error) {
 	closeSrc := closerFunc(src)
 	buf := make([]byte, 32<<10)
+	var collected []byte
 	sawByte := false
 	for {
 		read := func() (int, error) { return src.Read(buf) }
@@ -190,20 +195,54 @@ func copyRaw(ctx context.Context, clk clock.Clock, idle time.Duration, dst io.Wr
 				sawByte = true
 				stopTTFB()
 			}
+			if len(collected) < maxBodyBytes {
+				collected = append(collected, buf[:n]...)
+			}
 			if _, werr := writeAll(dst, buf[:n]); werr != nil {
-				return werr
+				return usageFromBody(collected), werr
 			}
 		}
 		if err == io.EOF {
 			if !sawByte {
 				stopTTFB()
 			}
-			return nil
+			return usageFromBody(collected), nil
 		}
 		if err != nil {
-			return err
+			return usageFromBody(collected), err
 		}
 	}
+}
+
+func usageFromFrame(frame []byte) *contract.Usage {
+	line := frame
+	if i := bytes.IndexByte(frame, '\n'); i >= 0 {
+		line = frame[:i]
+	}
+	line = bytes.TrimRight(line, "\r")
+	payload, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
+		return nil
+	}
+	if len(payload) > 0 && payload[0] == ' ' {
+		payload = payload[1:]
+	}
+	ev, err := contract.ParseDataPayload(string(payload))
+	if err != nil || ev.Kind != contract.KindChunk || ev.Chunk.Usage == nil {
+		return nil
+	}
+	return ev.Chunk.Usage
+}
+
+func usageFromBody(body []byte) *contract.Usage {
+	if len(body) == 0 || len(body) > maxBodyBytes {
+		return nil
+	}
+	chunk, err := contract.ParseFinalChunk(body)
+	if err != nil {
+		return nil
+	}
+	return chunk.Usage
 }
 
 func readEventFrame(ctx context.Context, r *bufio.Reader) ([]byte, error) {

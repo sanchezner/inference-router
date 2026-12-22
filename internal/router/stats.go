@@ -28,6 +28,8 @@ type statsBoard struct {
 	stats         []contract.Stats
 	statsAt       []time.Time
 	statsOK       []bool
+	instance      []string
+	onRestart     func(i int)
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -57,6 +59,7 @@ func newStatsBoard(cfg Config, clk clock.Clock, client *http.Client) *statsBoard
 		stats:         make([]contract.Stats, n),
 		statsAt:       make([]time.Time, n),
 		statsOK:       make([]bool, n),
+		instance:      make([]string, n),
 		done:          make(chan struct{}),
 	}
 }
@@ -102,7 +105,12 @@ func (b *statsBoard) pollAll(ctx context.Context) {
 		}
 		st, ok := b.poll(ctx, url)
 		b.mu.Lock()
+		restart := false
 		if ok {
+			if b.instance[i] != "" && b.instance[i] != st.InstanceID {
+				restart = true
+			}
+			b.instance[i] = st.InstanceID
 			b.stats[i] = st
 			b.statsAt[i] = b.clk.Now()
 			b.statsOK[i] = true
@@ -111,7 +119,11 @@ func (b *statsBoard) pollAll(ctx context.Context) {
 		} else {
 			b.statsOK[i] = false
 		}
+		hook := b.onRestart
 		b.mu.Unlock()
+		if restart && hook != nil {
+			hook(i)
+		}
 	}
 }
 

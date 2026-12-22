@@ -10,7 +10,7 @@ func TestLeastInflightMatchesNaiveScan(t *testing.T) {
 	p := leastInflightPolicy{}
 	for range 200 {
 		snaps := randomSnaps(rng, 6)
-		got, ok := p.choose(snaps)
+		got, ok := p.choose(snaps, Features{})
 		want, wantOK := naiveLeast(snaps, func(s Snapshot) float64 { return float64(s.Inflight) })
 		if ok != wantOK || got != want {
 			t.Fatalf("choose = %d,%v want %d,%v snaps=%+v", got, ok, want, wantOK, snaps)
@@ -27,7 +27,7 @@ func TestLeastLoadMatchesNaiveScan(t *testing.T) {
 	p := leastLoadPolicy{weights: weights}
 	for range 200 {
 		snaps := randomSnaps(rng, 6)
-		got, ok := p.choose(snaps)
+		got, ok := p.choose(snaps, Features{})
 		want, wantOK := naiveLeast(snaps, func(s Snapshot) float64 { return loadScore(s, weights) })
 		if ok != wantOK || got != want {
 			t.Fatalf("choose = %d,%v want %d,%v snaps=%+v", got, ok, want, wantOK, snaps)
@@ -46,10 +46,12 @@ func TestPoliciesSkipIneligibleWorkers(t *testing.T) {
 		leastInflightPolicy{},
 		leastLoadPolicy{weights: defaultLoadWeights()},
 		&p2cPolicy{weights: defaultLoadWeights(), rng: rand.New(rand.NewPCG(5, 6))},
+		consistentHashPolicy{weights: defaultLoadWeights()},
+		prefixAwarePolicy{weights: defaultLoadWeights(), minMatch: 1, slack: 0},
 	}
 	for _, p := range policies {
 		for range 20 {
-			i, ok := p.choose(snaps)
+			i, ok := p.choose(snaps, Features{})
 			if !ok || i != 1 {
 				t.Fatalf("%s chose %d,%v", p.reason(), i, ok)
 			}
@@ -63,7 +65,7 @@ func TestP2CPicksTheQuieterOfTwo(t *testing.T) {
 		{ID: "idle", Eligible: true, Queue: 0, StatsOK: true, BlockPressure: 0},
 	}
 	p := &p2cPolicy{weights: defaultLoadWeights(), rng: rand.New(rand.NewPCG(7, 8))}
-	i, ok := p.choose(snaps)
+	i, ok := p.choose(snaps, Features{})
 	if !ok || snaps[i].ID != "idle" {
 		t.Fatalf("p2c chose %d,%v", i, ok)
 	}
@@ -75,11 +77,11 @@ func TestRoundRobinSpendsTurnsOnIneligible(t *testing.T) {
 		{ID: "a", Eligible: false},
 		{ID: "b", Eligible: true},
 	}
-	i, ok := p.choose(snaps)
+	i, ok := p.choose(snaps, Features{})
 	if !ok || i != 1 {
 		t.Fatalf("first choose = %d,%v", i, ok)
 	}
-	i, ok = p.choose(snaps)
+	i, ok = p.choose(snaps, Features{})
 	if !ok || i != 1 {
 		t.Fatalf("second choose = %d,%v", i, ok)
 	}

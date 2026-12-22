@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/sanchezner/inference-router/internal/contract"
+	"github.com/sanchezner/inference-router/internal/prefixindex"
 )
 
 const (
@@ -21,6 +22,7 @@ type attempt struct {
 	retryable  bool
 	clientGone bool
 	copyErr    error
+	usage      *contract.Usage
 }
 
 func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
@@ -45,18 +47,33 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 	var last attempt
 	attempts := 0
 	reason := s.policy.reason()
+	text, feat := completionFeatures(body, s.cfg.Prefix.HashChars)
 
 	for attempts < maxAttempts {
-		worker, idx, ok := s.chooseExcept(tried)
+		var hits map[string]int
+		if text != "" && s.cfg.Policy == PolicyPrefixAware {
+			hits = s.prefix.Lookup(text, s.clk.Now())
+		}
+		worker, idx, ok := s.chooseExcept(tried, hits, feat)
 		if !ok {
 			break
 		}
 		tried[worker.ID] = struct{}{}
 		attempts++
+		predicted := 0
+		if hits != nil {
+			predicted = hits[worker.ID]
+		}
+		if text != "" && s.cfg.Policy == PolicyPrefixAware {
+			s.prefix.Note(worker.ID, text, s.clk.Now())
+		}
 
 		s.stats.begin(idx)
 		got := s.runAttempt(w, r, worker, id, reason, body)
 		s.stats.end(idx)
+		if got.usage != nil && s.cfg.Policy == PolicyPrefixAware {
+			s.prefix.Feedback(worker.ID, predicted, got.usage.PromptTokensDetails.CachedTokens)
+		}
 		if got.clientGone {
 			return
 		}
@@ -81,7 +98,7 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 	s.writeBuffered(w, id, last.worker.ID, reason, last)
 }
 
-func (s *Server) chooseExcept(tried map[string]struct{}) (Worker, int, bool) {
+func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, feat Features) (Worker, int, bool) {
 	ids := make([]string, len(s.cfg.Workers))
 	eligible := make([]bool, len(s.cfg.Workers))
 	for i, w := range s.cfg.Workers {
@@ -89,11 +106,24 @@ func (s *Server) chooseExcept(tried map[string]struct{}) (Worker, int, bool) {
 		_, seen := tried[w.ID]
 		eligible[i] = s.health.eligible(i) && !seen
 	}
-	i, ok := s.policy.choose(s.stats.snapshots(ids, eligible))
+	snaps := s.stats.snapshots(ids, eligible)
+	for i := range snaps {
+		snaps[i].PrefixChunks = hits[snaps[i].ID]
+	}
+	i, ok := s.policy.choose(snaps, feat)
 	if !ok {
 		return Worker{}, 0, false
 	}
 	return s.cfg.Workers[i], i, true
+}
+
+func completionFeatures(body []byte, hashChars int) (string, Features) {
+	req, err := contract.ParseCompletionRequest(body)
+	if err != nil {
+		return "", Features{}
+	}
+	text := prefixindex.NormalizeCompletion(req.Prompt)
+	return text, Features{HasText: true, HashKey: prefixindex.HashPrefix(text, hashChars)}
 }
 
 func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worker, id, reason string, body []byte) attempt {
@@ -150,9 +180,9 @@ func (s *Server) runAttempt(w http.ResponseWriter, r *http.Request, worker Worke
 	}
 	out.committed = true
 	if eventStream(up.Header.Get("Content-Type")) {
-		out.copyErr = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+		out.usage, out.copyErr = copySSE(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
 	} else {
-		out.copyErr = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
+		out.usage, out.copyErr = copyRaw(reqCtx, s.clk, s.cfg.Timeouts.Idle, w, up.Body, stopTTFB)
 	}
 	if r.Context().Err() != nil {
 		out.clientGone = true
