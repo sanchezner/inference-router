@@ -1,0 +1,209 @@
+{
+  "written": "2026-12-23",
+  "note": "Written before any drill ran. Checks are the expected behavior; observed numbers land in bench/results/.",
+  "testbed": "mock-uncalibrated",
+  "fleet": {
+    "workers": 4,
+    "policy": "roundrobin",
+    "max_retries": 1,
+    "workload": "W1",
+    "rate_rps": 16,
+    "seed": 11,
+    "health": {
+      "interval": "200ms",
+      "failures_to_eject": 3,
+      "successes_to_reinstate": 2,
+      "backoff": "5s"
+    },
+    "timeouts": {
+      "connect": "200ms",
+      "time_to_first_byte": "1s",
+      "idle": "2s"
+    },
+    "stats_interval": "50ms"
+  },
+  "sli": {
+    "availability": "fraction of offered requests that finished with a complete successful stream",
+    "ttft_p99": "p99 time-to-first-token of completed requests, milliseconds from intended arrival"
+  },
+  "slo": {
+    "availability": 0.99,
+    "ttft_p99_ms": 250,
+    "source": "W1 TTFT SLO in bench/workloads/w1.json; availability 99% chosen before the run"
+  },
+  "error_budget": {
+    "availability": "1 - availability_slo; burn is the window error rate divided by that budget",
+    "ttft_p99": "missed when window TTFT p99 exceeds ttft_p99_ms"
+  },
+  "scenarios": {
+    "kill-midstream": {
+      "command": "python3 bench/scripts/run_drills.py --scenario kill-midstream --out bench/results/2026-12-23-drills.json",
+      "fault": "kill -9 worker w0 while load is flowing, so some streams are already committed",
+      "expected": {
+        "detect": "w0 leaves healthy; ejected within 2s from health probes failing closed",
+        "client": "streams already on w0 end with one SSE error event type upstream_failure; those requests cannot be retried. New requests that first land on w0 before ejection retry once on another worker and finish. After ejection, traffic uses the survivors.",
+        "retries": "retry count rises",
+        "leak": "surviving workers return to idle with blocks_free == blocks_total",
+        "availability": "fault window availability drops below 0.99 because committed streams die; after ejection, later requests mostly succeed",
+        "ttft": "completed requests after ejection stay near the healthy baseline; the 250ms SLO may still hold at 16 rps"
+      },
+      "checks": [
+        "w0_not_healthy_after_fault",
+        "w0_ejected_within_s:2",
+        "retries_increased",
+        "survivors_no_leak",
+        "midstream_failures_seen",
+        "post_eject_successes"
+      ]
+    },
+    "kill-idle": {
+      "command": "python3 bench/scripts/run_drills.py --scenario kill-idle --out bench/results/2026-12-23-drills.json",
+      "fault": "pause load, wait until every worker is idle, kill -9 w0, then resume load",
+      "expected": {
+        "detect": "w0 ejected within 2s",
+        "client": "no stream is in flight at the kill. Requests that first land on w0 fail to connect, retry once, and finish. Clients should not see a mid-stream error from the kill itself.",
+        "retries": "retry count rises; recovered share of first-attempts-on-w0 before ejection is high",
+        "leak": "survivors idle with a full block pool",
+        "availability": "a short dip while retries happen, then availability returns near 1 because the dead worker is skipped",
+        "ttft": "retries add one failed connect; completed TTFT p99 should stay under a few hundred ms at this load"
+      },
+      "checks": [
+        "w0_ejected_within_s:2",
+        "retries_increased",
+        "survivors_no_leak",
+        "no_midstream_from_idle_kill",
+        "idle_kill_recovery_high",
+        "post_eject_successes"
+      ]
+    },
+    "hang": {
+      "command": "python3 bench/scripts/run_drills.py --scenario hang --out bench/results/2026-12-23-drills.json",
+      "fault": "SIGSTOP w0 so the process stays scheduled-out and answers nothing, including /health",
+      "expected": {
+        "detect": "health probes and first bytes wait for time_to_first_byte (1s). Three failed probes eject w0, so detection is slower than a kill: expected within 5s. Health and stats polls are sequential, so a hung probe can stall those loops for up to the TTFB timeout.",
+        "client": "a request that first lands on the hung worker waits until TTFB, then retries elsewhere if no byte was sent. After ejection the hung worker is skipped.",
+        "retries": "retry count rises",
+        "leak": "after SIGCONT, w0 and the survivors return to idle with a full block pool; a hung in-flight request is cancelled when the router times out and closes the connection",
+        "availability": "TTFB waits inflate latency; some requests may miss the client timeout if retry plus TTFB stacks, but most should still finish after retry or ejection",
+        "ttft": "p99 during the hang includes ~1s TTFB on first attempts to w0, so the 250ms SLO is expected to miss until ejection"
+      },
+      "checks": [
+        "w0_ejected_within_s:5",
+        "retries_increased",
+        "survivors_no_leak",
+        "post_eject_successes"
+      ]
+    },
+    "unavailable-10s": {
+      "command": "python3 bench/scripts/run_drills.py --scenario unavailable-10s --out bench/results/2026-12-23-drills.json",
+      "fault": "kill w0 and restart it on the same port with --startup-delay 10s, so /health and completions answer 503 while starting",
+      "expected": {
+        "detect": "503 is a passive failure and /health is 503, so w0 is ejected within 2s",
+        "client": "requests that land on w0 before ejection get 503, retry once, and finish on another worker. After ejection they skip w0. Around t+10s the worker becomes ready; reinstatement needs two successful probes. Ejected probes wait on backoff (5s, then 10s), so the worker may stay ejected for several seconds after it is actually ready.",
+        "retries": "retry count rises during the 503 window",
+        "leak": "the restarted worker and the survivors end idle with a full block pool",
+        "availability": "retries should keep most requests successful; availability stays high",
+        "ttft": "one extra 503 round trip on affected requests; p99 may rise but should not look like a hang"
+      },
+      "checks": [
+        "w0_ejected_within_s:2",
+        "retries_increased",
+        "survivors_no_leak",
+        "w0_ready_before_end",
+        "post_eject_successes"
+      ]
+    },
+    "stuck-429": {
+      "command": "python3 bench/scripts/run_drills.py --scenario stuck-429 --out bench/results/2026-12-23-drills.json",
+      "fault": "w0 starts with --reject-429 so every completion is 429 while /health stays ok",
+      "expected": {
+        "detect": "429 does not move health. w0 stays healthy for the rest of the drill",
+        "client": "the router retries 429 only before the first byte, on a different worker. Clients should finish on a survivor. If every remaining worker also failed, the router would return 503; that should not happen here.",
+        "retries": "about one quarter of requests retry, because round-robin still offers w0",
+        "leak": "survivors idle with a full block pool; w0 never accepted work so its pool stays full",
+        "availability": "retries hide the 429s; availability stays high",
+        "ttft": "one extra 429 round trip on affected requests"
+      },
+      "checks": [
+        "w0_stays_healthy",
+        "retries_increased",
+        "survivors_no_leak",
+        "later_successes"
+      ]
+    },
+    "slow": {
+      "command": "python3 bench/scripts/run_drills.py --scenario slow --out bench/results/2026-12-23-drills.json",
+      "fault": "w0 starts with --slow-factor 3; the other workers stay at 1x. No process is killed.",
+      "expected": {
+        "detect": "not a health failure. w0 stays healthy. Time-to-detect is not applicable.",
+        "client": "round-robin still sends about one quarter of requests to the slow worker. Those streams take about 3x longer to decode. No retry, because the worker answers.",
+        "retries": "retries stay near zero",
+        "leak": "all four workers end idle with a full block pool",
+        "availability": "availability stays high",
+        "ttft": "p99 is pulled up by the slow worker and is expected to miss the 250ms SLO. This drill is the control that a slow replica is a latency problem, not an ejection problem."
+      },
+      "checks": [
+        "w0_stays_healthy",
+        "retries_near_zero",
+        "survivors_no_leak",
+        "all_workers_no_leak",
+        "availability_high",
+        "ttft_slo_missed"
+      ]
+    },
+    "flap": {
+      "command": "python3 bench/scripts/run_drills.py --scenario flap --out bench/results/2026-12-23-drills.json",
+      "fault": "kill -9 w0, wait 1s, restart on the same port, wait 1s, repeat four times",
+      "expected": {
+        "detect": "each death ejects w0 within 2s. After a restart, instance_id changes and the worker becomes healthy only after two successful probes, which ejected state spaces by backoff.",
+        "client": "during each down period, in-flight streams on w0 fail mid-stream; unstarted attempts retry. During up periods the worker may still be ejected, so traffic can stay on the survivors.",
+        "retries": "retry count rises",
+        "leak": "after the last restart and a drain, survivors and w0 are idle with a full block pool",
+        "availability": "repeated deaths cause mid-stream failures; availability in the flap window misses 0.99",
+        "ttft": "completed requests mostly land on healthy workers after ejection"
+      },
+      "checks": [
+        "w0_not_healthy_after_fault",
+        "retries_increased",
+        "survivors_no_leak",
+        "flap_availability_drops"
+      ]
+    },
+    "all-down": {
+      "command": "python3 bench/scripts/run_drills.py --scenario all-down --out bench/results/2026-12-23-drills.json",
+      "fault": "kill -9 every worker while load is flowing",
+      "expected": {
+        "detect": "every worker is ejected within 2s",
+        "client": "in-flight committed streams get the upstream_failure event. New requests get 503 with Retry-After. The router /health stays 200.",
+        "retries": "retries may rise briefly as the first failures are retried onto other dying workers",
+        "leak": "no surviving worker; leak check is skipped",
+        "availability": "after the kill, availability goes to 0",
+        "ttft": "almost no completions after the kill"
+      },
+      "checks": [
+        "all_ejected_within_s:2",
+        "router_stays_up",
+        "post_fault_availability_zero",
+        "clients_see_503"
+      ]
+    },
+    "router-restart": {
+      "command": "python3 bench/scripts/run_drills.py --scenario router-restart --out bench/results/2026-12-23-drills.json",
+      "fault": "SIGTERM the router under load, wait for it to exit, start a new router on the same port",
+      "expected": {
+        "detect": "workers stay up. The outage is the router process, not worker health.",
+        "client": "SIGTERM stops new accepts and waits up to shutdown (5s) for in-flight streams. Streams that finish inside that window succeed. New connections during the gap fail at TCP. After the new router listens, requests succeed again. Prefix-index and in-flight counters start empty on the new process.",
+        "retries": "the new process starts retry counters at zero; the drill records client connection errors during the gap",
+        "leak": "workers return to idle with a full block pool after the client drain",
+        "availability": "the restart gap produces connection errors; availability over the whole drill misses 0.99; after the new router is up, availability recovers",
+        "ttft": "after recovery, TTFT returns near the pre-restart baseline"
+      },
+      "checks": [
+        "clients_see_connect_errors",
+        "workers_stay_healthy_across_restart",
+        "survivors_no_leak",
+        "recovered_after_router_restart"
+      ]
+    }
+  }
+}

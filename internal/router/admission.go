@@ -17,7 +17,7 @@ const (
 )
 
 const (
-	rateMemory = 2 * time.Second
+	rateMemory   = 2 * time.Second
 	rateEvidence = 500 * time.Millisecond // backlogged time needed inside memory before rate is beleived
 )
 

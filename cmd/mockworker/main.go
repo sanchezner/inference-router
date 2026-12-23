@@ -43,6 +43,7 @@ func run() error {
 	flag.Float64Var(&cfg.SlowFactor, "slow-factor", cfg.SlowFactor, "every step takes this many times longer")
 	flag.Float64Var(&cfg.ErrorRate, "error-rate", 0, "chance an accepted request fails mid-stream")
 	flag.BoolVar(&cfg.Hang, "hang", false, "accept connections and never answer")
+	flag.BoolVar(&cfg.Reject429, "reject-429", false, "answer every completion with 429; health stays ok")
 	flag.DurationVar(&cfg.StartupDelay, "startup-delay", 0, "report starting for this long")
 	flag.Parse()
 	cfg.PrefillPerUncachedToken = prefill()

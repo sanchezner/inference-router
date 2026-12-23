@@ -25,6 +25,7 @@ type Config struct {
 	DieAfter     int
 	ErrorRate    float64
 	Hang         bool
+	Reject429    bool
 	StartupDelay time.Duration
 }
 

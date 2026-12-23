@@ -1,4 +1,4 @@
-.PHONY: check bench-overhead bench-policies bench-prefix bench-overload
+.PHONY: check bench-overhead bench-policies bench-prefix bench-overload bench-drills
 
 check:
 	@files=$$(gofmt -l .); \
@@ -24,3 +24,8 @@ bench-prefix:
 bench-overload:
 	python3 bench/scripts/make_trace.py --self-check
 	python3 bench/scripts/run_overload.py --out bench/results/2026-12-22-overload.json
+
+bench-drills:
+	python3 bench/scripts/make_trace.py --self-check
+	python3 bench/scripts/run_drills.py --self-check
+	python3 bench/scripts/run_drills.py --out bench/results/2026-12-23-drills.json

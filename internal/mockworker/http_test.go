@@ -295,6 +295,22 @@ func TestDieAfterDropsConnections(t *testing.T) {
 	}
 }
 
+func TestReject429LeavesHealthOK(t *testing.T) {
+	cfg := smallConfig()
+	cfg.Reject429 = true
+	h := startWorker(t, cfg)
+	e := expectHTTPError(t, h.post(context.Background(), completion("x", 1, true)), http.StatusTooManyRequests)
+	if e.Info.Type != contract.TypeQueueFull || e.RetryAfter < 1 {
+		t.Fatalf("429 = %+v", e)
+	}
+	if code, b := h.get("/health"); code != http.StatusOK {
+		t.Fatalf("/health = %d %s", code, b)
+	}
+	if st := h.stats(); !st.Idle() {
+		t.Fatalf("rejected request occupied the worker: %+v", st)
+	}
+}
+
 func TestHangWritesNothing(t *testing.T) {
 	cfg := smallConfig()
 	cfg.Hang = true

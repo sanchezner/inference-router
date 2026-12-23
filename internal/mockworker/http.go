@@ -67,6 +67,15 @@ func (w *Worker) handleCompletions(rw http.ResponseWriter, r *http.Request) {
 		writeHTTPError(rw, badRequest("model "+strconv.Quote(req.Model)+" is not loaded"))
 		return
 	}
+	if w.cfg.Reject429 {
+		writeHTTPError(rw, contract.HTTPError{
+			Status:        http.StatusTooManyRequests,
+			Info:          contract.ErrorInfo{Type: contract.TypeQueueFull, Message: "waiting queue is full"},
+			RetryAfter:    1,
+			HasRetryAfter: true,
+		})
+		return
+	}
 
 	var sr *request
 	var rejected *contract.HTTPError
