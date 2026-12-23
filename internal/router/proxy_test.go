@@ -1042,6 +1042,7 @@ func mustServerClock(t *testing.T, cfg Config, clk clock.Clock) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.obs.log = io.Discard
 	return s
 }
 

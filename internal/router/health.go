@@ -22,6 +22,7 @@ type pool struct {
 	clk     clock.Clock
 	client  *http.Client
 	ttfb    time.Duration
+	onEject func()
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -245,6 +246,9 @@ func (p *pool) failLocked(i int) {
 		w.state = StateEjected
 		w.backoff = p.cfg.Backoff
 		w.nextProbe = now.Add(w.backoff)
+		if p.onEject != nil {
+			p.onEject()
+		}
 		return
 	}
 	w.state = StateSuspect

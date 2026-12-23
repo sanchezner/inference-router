@@ -141,6 +141,9 @@ func TestMethodsStayNarrow(t *testing.T) {
 	if status(http.MethodPost, "/health") != http.StatusMethodNotAllowed {
 		t.Fatal("health accepted POST")
 	}
+	if status(http.MethodPost, "/metrics") != http.StatusMethodNotAllowed {
+		t.Fatal("metrics accepted POST")
+	}
 }
 
 func TestLoadMissingFile(t *testing.T) {
@@ -222,6 +225,7 @@ func mustServer(t *testing.T, cfg Config) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.obs.log = io.Discard
 	return s
 }
 

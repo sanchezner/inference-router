@@ -189,6 +189,19 @@ func (x *Index) Precision(worker string) Counts {
 	return x.counts[worker]
 }
 
+// sums prediction counts across workers
+func (x *Index) Totals() Counts {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	var out Counts
+	for _, c := range x.counts {
+		out.TP += c.TP
+		out.FP += c.FP
+		out.FN += c.FN
+	}
+	return out
+}
+
 func (x *Index) Nodes() int {
 	x.mu.Lock()
 	defer x.mu.Unlock()

@@ -27,10 +27,14 @@ type attempt struct {
 	reportPrefix bool
 }
 
-func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
+func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id string, tr *reqTrace) {
+	outcome := "failed"
+	defer func() { tr.finish(outcome) }()
+
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		if r.Context().Err() != nil {
+			outcome = "client_gone"
 			return
 		}
 		writeInvalidRequest(w, "body could not be read")
@@ -43,7 +47,6 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.stats.leave()
 
-	id := requestID(r)
 	tried := make(map[string]struct{}, len(s.cfg.Workers))
 	maxAttempts := 1 + s.cfg.MaxRetries
 	var last attempt
@@ -57,12 +60,13 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 		if text != "" && s.cfg.Policy == PolicyPrefixAware {
 			hits = s.prefix.Lookup(text, s.clk.Now())
 		}
-		worker, idx, ok := s.chooseExcept(tried, hits, feat)
+		worker, idx, scores, ok := s.chooseExcept(tried, hits, feat)
 		if !ok {
 			break
 		}
 		tried[worker.ID] = struct{}{}
 		attempts++
+		tr.noteRoute(worker.ID, reason, attempts, scores)
 		predicted := 0
 		if hits != nil {
 			predicted = hits[worker.ID]
@@ -78,12 +82,20 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 			s.prefix.Feedback(worker.ID, predicted, got.usage.PromptTokensDetails.CachedTokens)
 		}
 		if got.clientGone {
+			outcome = "client_gone"
 			return
 		}
 		if got.committed {
 			s.observeAttempt(r, worker.ID, got.status, got.copyErr)
+			if got.copyErr != nil {
+				tr.noteUpstreamError()
+				outcome = "failed"
+			} else {
+				outcome = "finished"
+			}
 			return
 		}
+		tr.noteUpstreamError()
 		s.observePrecommit(worker.ID, got)
 		last = got
 	}
@@ -100,9 +112,12 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeBuffered(w, id, last.worker.ID, reason, last)
+	if last.status >= 200 && last.status < 400 {
+		outcome = "finished"
+	}
 }
 
-func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, feat Features) (Worker, int, bool) {
+func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, feat Features) (Worker, int, []scoreLine, bool) {
 	ids := make([]string, len(s.cfg.Workers))
 	eligible := make([]bool, len(s.cfg.Workers))
 	for i, w := range s.cfg.Workers {
@@ -114,11 +129,12 @@ func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, fe
 	for i := range snaps {
 		snaps[i].PrefixChunks = hits[snaps[i].ID]
 	}
+	scores := candidateScores(snaps, s.cfg.Load)
 	i, ok := s.policy.choose(snaps, feat)
 	if !ok {
-		return Worker{}, 0, false
+		return Worker{}, 0, scores, false
 	}
-	return s.cfg.Workers[i], i, true
+	return s.cfg.Workers[i], i, scores, true
 }
 
 func completionFeatures(body []byte, hashChars int) (string, Features) {

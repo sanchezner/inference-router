@@ -194,6 +194,15 @@ func (b *statsBoard) inflightTotal() int {
 	return n
 }
 
+func (b *statsBoard) inflightAt(i int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if i < 0 || i >= len(b.inflight) {
+		return 0
+	}
+	return b.inflight[i]
+}
+
 func (b *statsBoard) snapshots(ids []string, eligible []bool) []Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()

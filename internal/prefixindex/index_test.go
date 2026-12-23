@@ -218,6 +218,17 @@ func hasPrefix(b, prefix []byte) bool {
 	return true
 }
 
+func TestTotalsSumWorkerCounts(t *testing.T) {
+	x := mustIndex(t, 4, 100, time.Hour)
+	x.Feedback("a", 1, 4)
+	x.Feedback("b", 1, 0)
+	x.Feedback("a", 0, 2)
+	got := x.Totals()
+	if got.TP != 1 || got.FP != 1 || got.FN != 1 {
+		t.Fatalf("totals = %+v", got)
+	}
+}
+
 func sameHits(a, b map[string]int) bool {
 	if len(a) != len(b) {
 		return false

@@ -40,7 +40,10 @@ func newUpstream(clk clock.Clock, timeouts Timeouts) *http.Client {
 }
 
 func (s *Server) handleCompletions(w http.ResponseWriter, r *http.Request) {
-	s.proxyCompletion(w, r)
+	id := requestID(r)
+	tr := s.obs.start(id)
+	ow := &observeWriter{ResponseWriter: w, tr: tr}
+	s.proxyCompletion(ow, r, id, tr)
 }
 
 func (s *Server) observeAttempt(r *http.Request, workerID string, status int, copyErr error) {
