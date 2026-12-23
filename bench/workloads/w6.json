@@ -1,0 +1,21 @@
+{
+  "name": "W6",
+  "description": "overload ramp: W1 shape, offered load climbs past capacity",
+  "model": "mock",
+  "chars_per_token": 4,
+  "arrival": "poisson",
+  "classes": [
+    {
+      "name": "short",
+      "weight": 1.0,
+      "prompt_tokens": 32,
+      "max_tokens": 16
+    }
+  ],
+  "slo": {
+    "ttft_ms": 500,
+    "e2e_ms": 1500
+  },
+  "tuning_seed": 1,
+  "reporting_seeds": [11, 12, 13, 14, 15]
+}

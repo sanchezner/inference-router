@@ -87,7 +87,9 @@ class Fleet:
         time_scale: float,
         seed: int,
         work: Path,
+        router_extra: dict | None = None,
     ):
+        self.router_extra = router_extra or {}
         self.bins = bins
         self.n = n
         self.policy = policy
@@ -130,6 +132,7 @@ class Fleet:
             "stats": {"interval": "50ms"},
             "policy": self.policy,
             "max_retries": 1,
+            **self.router_extra,
         }
         fd, self._cfg_path = tempfile.mkstemp(prefix="router-", suffix=".json")
         os.close(fd)
@@ -175,12 +178,13 @@ def replay_once(
     window: float,
     time_scale: float,
     work: Path,
+    router_extra: dict | None = None,
 ) -> dict:
     duration = warmup + window
     trace_path = work / f"{spec['name']}-{seed}-{rate:.4f}.jsonl"
     write_trace(trace_path, make_trace(spec, seed, rate, duration))
     out_path = work / "replay.json"
-    fleet = Fleet(bins, n, policy, time_scale, seed, work)
+    fleet = Fleet(bins, n, policy, time_scale, seed, work, router_extra)
     try:
         fleet.start()
         subprocess.check_call(

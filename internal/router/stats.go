@@ -29,6 +29,7 @@ type statsBoard struct {
 	statsAt       []time.Time
 	statsOK       []bool
 	instance      []string
+	rate          []serviceRate
 	onRestart     func(i int)
 
 	startOnce sync.Once
@@ -60,6 +61,7 @@ func newStatsBoard(cfg Config, clk clock.Clock, client *http.Client) *statsBoard
 		statsAt:       make([]time.Time, n),
 		statsOK:       make([]bool, n),
 		instance:      make([]string, n),
+		rate:          make([]serviceRate, n),
 		done:          make(chan struct{}),
 	}
 }
@@ -109,6 +111,12 @@ func (b *statsBoard) pollAll(ctx context.Context) {
 		if ok {
 			if b.instance[i] != "" && b.instance[i] != st.InstanceID {
 				restart = true
+				b.rate[i] = serviceRate{}
+			}
+			if prev := b.stats[i]; b.statsOK[i] && !restart {
+				backlogged := prev.RequestsWaiting > 0 && st.RequestsWaiting > 0
+				b.rate[i].observe(b.clk.Now().Sub(b.statsAt[i]), backlogged,
+					st.Counters.RequestsFinished-prev.Counters.RequestsFinished)
 			}
 			b.instance[i] = st.InstanceID
 			b.stats[i] = st
@@ -168,11 +176,16 @@ func (b *statsBoard) leave() {
 	b.mu.Unlock()
 }
 
-func (b *statsBoard) begin(i int) {
+// reserves a slot on worker i; check and increment share one lock so a burst cant pass the cap
+func (b *statsBoard) tryBegin(i, limit int) bool {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit > 0 && b.inflight[i] >= limit {
+		return false
+	}
 	b.inflight[i]++
 	b.sentSince[i]++
-	b.mu.Unlock()
+	return true
 }
 
 func (b *statsBoard) end(i int) {
@@ -227,6 +240,11 @@ func (b *statsBoard) snapshots(ids []string, eligible []bool) []Snapshot {
 				s.BlockPressure = 1 - float64(st.BlocksFree)/float64(st.BlocksTotal)
 			}
 			s.StatsOK = true
+			// empty queue = no wait, whatever the router sent since the poll
+			if perSec, ok := b.rate[i].perSecond(); ok && st.RequestsWaiting > 0 {
+				ahead := max(0, st.RequestsWaiting+b.sentSince[i]-b.finishedSince[i])
+				s.Wait = time.Duration(float64(ahead) / perSec * float64(time.Second))
+			}
 		}
 		out[i] = s
 	}

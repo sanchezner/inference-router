@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"time"
 )
 
 const (
@@ -23,7 +24,8 @@ type Snapshot struct {
 	PendingPrefill int
 	BlockPressure  float64
 	StatsOK        bool
-	PrefixChunks   int // longest live match for this worker
+	PrefixChunks   int           // longest live match for this worker
+	Wait           time.Duration // estimated queueing delay; 0 when unknown
 }
 
 // what the router learned from the request body

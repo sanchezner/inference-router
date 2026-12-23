@@ -30,6 +30,7 @@ type obs struct {
 	ejections   prometheus.Counter
 	retries     prometheus.Counter
 	upstream    prometheus.Counter
+	shed        *prometheus.CounterVec
 	prefixNodes prometheus.GaugeFunc
 	predictions *prometheus.GaugeVec
 
@@ -41,6 +42,7 @@ type scoreLine struct {
 	Eligible     bool    `json:"eligible"`
 	Score        float64 `json:"score"`
 	PrefixChunks int     `json:"prefix_chunks,omitempty"`
+	WaitMs       int64   `json:"wait_ms,omitempty"`
 }
 
 type routeLine struct {
@@ -126,6 +128,10 @@ func newObs(clk clock.Clock, log io.Writer, workers []Worker, nodes func() float
 			Name: "router_upstream_errors_total",
 			Help: "Connect failures, timeouts, retryable upstream statuses, and mid-stream copy errors.",
 		}),
+		shed: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "router_shed_total",
+			Help: "Completions refused by admission control before reaching a worker.",
+		}, []string{"reason"}),
 		prefixNodes: prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "router_prefix_index_nodes",
 			Help: "Nodes currently stored in the prefix index.",
@@ -137,7 +143,7 @@ func newObs(clk clock.Clock, log io.Writer, workers []Worker, nodes func() float
 	}
 	reg.MustRegister(
 		o.requests, o.reasons, o.ttft, o.itl, o.inflight,
-		o.ejections, o.retries, o.upstream, o.prefixNodes, o.predictions,
+		o.ejections, o.retries, o.upstream, o.shed, o.prefixNodes, o.predictions,
 	)
 	for _, w := range workers {
 		o.inflight.WithLabelValues(w.ID).Set(0)
@@ -301,6 +307,7 @@ func candidateScores(snaps []Snapshot, weights LoadWeights) []scoreLine {
 			Eligible:     s.Eligible,
 			Score:        loadScore(s, weights),
 			PrefixChunks: s.PrefixChunks,
+			WaitMs:       s.Wait.Milliseconds(),
 		}
 	}
 	return out

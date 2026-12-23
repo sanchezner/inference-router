@@ -42,6 +42,8 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id stri
 	}
 
 	if !s.stats.enter(s.cfg.MaxInflight) {
+		s.obs.shed.WithLabelValues(shedGlobalCap).Inc()
+		outcome = "shed"
 		writeUnavailable(w)
 		return
 	}
@@ -55,16 +57,24 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id stri
 	reportPrefix := s.cfg.Policy == PolicyPrefixAware
 	text, feat := completionFeatures(body, s.cfg.Prefix.HashChars)
 
+	var refused refusal
 	for attempts < maxAttempts {
 		var hits map[string]int
 		if text != "" && s.cfg.Policy == PolicyPrefixAware {
 			hits = s.prefix.Lookup(text, s.clk.Now())
 		}
-		worker, idx, scores, ok := s.chooseExcept(tried, hits, feat)
+		worker, idx, scores, full, ok := s.chooseExcept(tried, hits, feat)
+		if full.reason != "" {
+			refused = full
+		}
 		if !ok {
 			break
 		}
 		tried[worker.ID] = struct{}{}
+		if !s.stats.tryBegin(idx, s.cfg.MaxInflightPerWorker) {
+			refused.reason = shedWorkerCap // lost slot to concurrent request (not an attempt)
+			continue
+		}
 		attempts++
 		tr.noteRoute(worker.ID, reason, attempts, scores)
 		predicted := 0
@@ -75,7 +85,6 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id stri
 			s.prefix.Note(worker.ID, text, s.clk.Now())
 		}
 
-		s.stats.begin(idx)
 		got := s.runAttempt(w, r, worker, id, reason, body, predicted, reportPrefix)
 		s.stats.end(idx)
 		if got.usage != nil && s.cfg.Policy == PolicyPrefixAware {
@@ -101,6 +110,12 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id stri
 	}
 
 	if attempts == 0 {
+		if refused.reason != "" {
+			s.obs.shed.WithLabelValues(refused.reason).Inc()
+			outcome = "shed"
+			writeShed(w, refused.wait)
+			return
+		}
 		writeUnavailable(w)
 		return
 	}
@@ -117,7 +132,7 @@ func (s *Server) proxyCompletion(w http.ResponseWriter, r *http.Request, id stri
 	}
 }
 
-func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, feat Features) (Worker, int, []scoreLine, bool) {
+func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, feat Features) (Worker, int, []scoreLine, refusal, bool) {
 	ids := make([]string, len(s.cfg.Workers))
 	eligible := make([]bool, len(s.cfg.Workers))
 	for i, w := range s.cfg.Workers {
@@ -129,12 +144,13 @@ func (s *Server) chooseExcept(tried map[string]struct{}, hits map[string]int, fe
 	for i := range snaps {
 		snaps[i].PrefixChunks = hits[snaps[i].ID]
 	}
+	full := s.admit(snaps)
 	scores := candidateScores(snaps, s.cfg.Load)
 	i, ok := s.policy.choose(snaps, feat)
 	if !ok {
-		return Worker{}, 0, scores, false
+		return Worker{}, 0, scores, full, false
 	}
-	return s.cfg.Workers[i], i, scores, true
+	return s.cfg.Workers[i], i, scores, full, true
 }
 
 func completionFeatures(body []byte, hashChars int) (string, Features) {

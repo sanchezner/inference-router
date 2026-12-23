@@ -33,6 +33,9 @@ type Config struct {
 	Load          LoadWeights
 	MaxInflight   int
 	Prefix        Prefix
+
+	MaxInflightPerWorker int           // 0 = no cap
+	QueueBudget          time.Duration // 0 = never shed on estimated wait
 }
 
 type Prefix struct {
@@ -75,6 +78,9 @@ type fileConfig struct {
 	Load        *fileLoad    `json:"load"`
 	MaxInflight *int         `json:"max_inflight"`
 	Prefix      *filePrefix  `json:"prefix"`
+
+	MaxInflightPerWorker *int   `json:"max_inflight_per_worker"`
+	QueueBudget          string `json:"queue_budget"`
 }
 
 type filePrefix struct {
@@ -192,6 +198,14 @@ func Parse(b []byte) (Config, error) {
 	if raw.MaxInflight != nil {
 		cfg.MaxInflight = *raw.MaxInflight
 	}
+	if raw.MaxInflightPerWorker != nil {
+		cfg.MaxInflightPerWorker = *raw.MaxInflightPerWorker
+	}
+	if raw.QueueBudget != "" {
+		if cfg.QueueBudget, err = parseTimeout("queue_budget", raw.QueueBudget); err != nil {
+			return Config{}, err
+		}
+	}
 	cfg.Prefix = defaultPrefix()
 	if raw.Prefix != nil {
 		if raw.Prefix.ChunkChars != nil {
@@ -281,6 +295,12 @@ func (c Config) Validate() error {
 	}
 	if c.MaxInflight < 0 {
 		return errors.New("max_inflight must be >= 0")
+	}
+	if c.MaxInflightPerWorker < 0 {
+		return errors.New("max_inflight_per_worker must be >= 0")
+	}
+	if c.QueueBudget < 0 {
+		return errors.New("queue_budget must be >= 0")
 	}
 	if c.Prefix.ChunkChars < 1 {
 		return errors.New("prefix.chunk_chars must be >= 1")

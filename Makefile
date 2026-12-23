@@ -1,4 +1,4 @@
-.PHONY: check bench-overhead bench-policies bench-prefix
+.PHONY: check bench-overhead bench-policies bench-prefix bench-overload
 
 check:
 	@files=$$(gofmt -l .); \
@@ -20,3 +20,7 @@ bench-policies:
 bench-prefix:
 	python3 bench/scripts/make_trace.py --self-check
 	python3 bench/scripts/run_prefix.py --resume --out bench/results/2026-12-22-prefix.json
+
+bench-overload:
+	python3 bench/scripts/make_trace.py --self-check
+	python3 bench/scripts/run_overload.py --out bench/results/2026-12-22-overload.json
