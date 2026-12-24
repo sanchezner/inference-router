@@ -1,4 +1,4 @@
-.PHONY: check bench-overhead bench-policies bench-prefix bench-overload bench-drills
+.PHONY: check bench-overhead bench-policies bench-prefix bench-overload bench-drills bench-calibrate bench-real-policies bench-cpu-policies
 
 check:
 	@files=$$(gofmt -l .); \
@@ -29,3 +29,16 @@ bench-drills:
 	python3 bench/scripts/make_trace.py --self-check
 	python3 bench/scripts/run_drills.py --self-check
 	python3 bench/scripts/run_drills.py --out bench/results/2026-12-23-drills.json
+
+bench-calibrate:
+	../inference-engine/.venv/bin/python bench/scripts/calibrate.py
+
+bench-real-policies:
+	python3 bench/scripts/make_trace.py --self-check
+	python3 bench/scripts/run_policies.py --testbed real --out bench/results/2026-12-23-policies-real.json --resume
+	python3 bench/scripts/run_policies.py --testbed calibrated --calibration bench/calibration/5789cb0-rtx3070-wsl2.json --out bench/results/2026-12-23-policies-calibrated.json --resume
+	python3 bench/scripts/run_policies.py --side-by-side bench/results/2026-12-23-policies-real.json bench/results/2026-12-23-policies-calibrated.json bench/results/2026-12-23-policies-side-by-side.json
+
+bench-cpu-policies:
+	python3 bench/scripts/make_trace.py --self-check
+	python3 bench/scripts/run_policies.py --testbed real --device cpu --out bench/results/2026-12-23-policies-cpu.json --resume

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run S6 failure drills on mock workers and record expected versus observed."""
+"""Run failure drills on mock workers and record expected versus observed."""
 
 from __future__ import annotations
 

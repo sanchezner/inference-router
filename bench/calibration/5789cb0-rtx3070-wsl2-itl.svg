@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="360.0" y="24" text-anchor="middle" font-size="16" font-family="sans-serif">ITL mock vs real (5789cb0 rtx3070-wsl2)</text>
+<text x="16" y="210.0" transform="rotate(-90 16 210.0)" text-anchor="middle" font-size="12" font-family="sans-serif">mock ITL (ms)</text>
+<text x="360.0" y="408" text-anchor="middle" font-size="12" font-family="sans-serif">real ITL (ms)</text>
+<line x1="70" y1="40" x2="70" y2="370" stroke="#222"/>
+<line x1="70" y1="370" x2="700" y2="370" stroke="#222"/>
+<line x1="70.0" y1="370.0" x2="700.0" y2="40.0" stroke="#bbb" stroke-dasharray="4 4"/>
+<circle cx="247.1" cy="249.6" r="4" fill="#2f6f4e"/>
+<circle cx="290.9" cy="210.9" r="4" fill="#2f6f4e"/>
+<circle cx="321.4" cy="213.8" r="4" fill="#2f6f4e"/>
+<circle cx="392.5" cy="131.7" r="4" fill="#2f6f4e"/>
+<circle cx="276.7" cy="249.3" r="4" fill="#2f6f4e"/>
+<circle cx="318.1" cy="210.3" r="4" fill="#2f6f4e"/>
+<circle cx="327.2" cy="212.5" r="4" fill="#2f6f4e"/>
+<circle cx="488.8" cy="135.8" r="4" fill="#2f6f4e"/>
+<circle cx="287.2" cy="249.8" r="4" fill="#2f6f4e"/>
+<circle cx="317.4" cy="210.9" r="4" fill="#2f6f4e"/>
+<circle cx="333.8" cy="212.8" r="4" fill="#2f6f4e"/>
+<circle cx="510.8" cy="135.0" r="4" fill="#2f6f4e"/>
+<circle cx="324.6" cy="249.5" r="4" fill="#2f6f4e"/>
+<circle cx="345.9" cy="211.0" r="4" fill="#2f6f4e"/>
+<circle cx="377.9" cy="212.7" r="4" fill="#2f6f4e"/>
+<circle cx="611.1" cy="135.4" r="4" fill="#2f6f4e"/>
+<circle cx="273.7" cy="249.7" r="4" fill="#2f6f4e"/>
+<circle cx="314.8" cy="210.6" r="4" fill="#2f6f4e"/>
+<circle cx="480.9" cy="213.4" r="4" fill="#2f6f4e"/>
+<circle cx="642.7" cy="133.5" r="4" fill="#2f6f4e"/>
+</svg>

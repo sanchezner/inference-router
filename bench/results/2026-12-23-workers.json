@@ -1,0 +1,19 @@
+{
+  "measurement": "workers-fit",
+  "testbed": "real-1gpu-shared",
+  "engine_commit": "5789cb0",
+  "hardware": "rtx3070-wsl2",
+  "model": "HuggingFaceTB/SmolLM2-135M",
+  "dtype": "bfloat16",
+  "device": "cuda",
+  "pages": 384,
+  "block_size": 16,
+  "max_batch": 8,
+  "max_waiting": 256,
+  "methodology": "bench/scripts/launch_workers.sh fit starts N workers, waits for /health, warms each worker, then stops them and tries N+1. The recorded N is the largest fleet that became healthy.",
+  "gpu_memory_idle_mib": 878,
+  "workers_fit": 13,
+  "failed_n": 14,
+  "failure": "CUDA-capable device(s) is/are busy or unavailable while loading the 14th worker",
+  "note": "Idle GPU memory was about 0.9 GiB with the display. 13 workers of SmolLM2-135M with 384-page pools started. The policy sweep uses 2 and 4 workers, not 13: extra processes on one GPU share compute, they do not add capacity."
+}

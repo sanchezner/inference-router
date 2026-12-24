@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="360.0" y="24" text-anchor="middle" font-size="16" font-family="sans-serif">TTFT mock vs real (5789cb0 rtx3070-wsl2)</text>
+<text x="16" y="210.0" transform="rotate(-90 16 210.0)" text-anchor="middle" font-size="12" font-family="sans-serif">mock TTFT (ms)</text>
+<text x="360.0" y="408" text-anchor="middle" font-size="12" font-family="sans-serif">real TTFT (ms)</text>
+<line x1="70" y1="40" x2="70" y2="370" stroke="#222"/>
+<line x1="70" y1="370" x2="700" y2="370" stroke="#222"/>
+<line x1="70.0" y1="370.0" x2="700.0" y2="40.0" stroke="#bbb" stroke-dasharray="4 4"/>
+<circle cx="126.1" cy="364.9" r="4" fill="#1f4e79"/>
+<circle cx="192.6" cy="362.6" r="4" fill="#1f4e79"/>
+<circle cx="382.0" cy="361.5" r="4" fill="#1f4e79"/>
+<circle cx="542.0" cy="356.8" r="4" fill="#1f4e79"/>
+<circle cx="189.0" cy="365.0" r="4" fill="#1f4e79"/>
+<circle cx="299.9" cy="362.5" r="4" fill="#1f4e79"/>
+<circle cx="344.3" cy="360.2" r="4" fill="#1f4e79"/>
+<circle cx="508.0" cy="356.4" r="4" fill="#1f4e79"/>
+<circle cx="136.2" cy="364.9" r="4" fill="#1f4e79"/>
+<circle cx="215.8" cy="362.4" r="4" fill="#1f4e79"/>
+<circle cx="321.4" cy="358.1" r="4" fill="#1f4e79"/>
+<circle cx="548.8" cy="351.6" r="4" fill="#1f4e79"/>
+<circle cx="128.2" cy="363.8" r="4" fill="#1f4e79"/>
+<circle cx="235.5" cy="359.0" r="4" fill="#1f4e79"/>
+<circle cx="383.7" cy="353.7" r="4" fill="#1f4e79"/>
+<circle cx="574.8" cy="342.7" r="4" fill="#1f4e79"/>
+<circle cx="171.4" cy="360.5" r="4" fill="#1f4e79"/>
+<circle cx="233.3" cy="353.7" r="4" fill="#1f4e79"/>
+<circle cx="322.4" cy="345.0" r="4" fill="#1f4e79"/>
+<circle cx="642.7" cy="324.6" r="4" fill="#1f4e79"/>
+</svg>

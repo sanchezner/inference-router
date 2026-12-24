@@ -45,10 +45,18 @@ func run() error {
 	flag.BoolVar(&cfg.Hang, "hang", false, "accept connections and never answer")
 	flag.BoolVar(&cfg.Reject429, "reject-429", false, "answer every completion with 429; health stays ok")
 	flag.DurationVar(&cfg.StartupDelay, "startup-delay", 0, "report starting for this long")
+	calibration := flag.String("calibration", "", "JSON file of fitted latency parameters; overrides the three latency flags")
 	flag.Parse()
 	cfg.PrefillPerUncachedToken = prefill()
 	cfg.DecodeBase = decodeBase()
 	cfg.DecodePerRunningSeq = decodePerSeq()
+	if *calibration != "" {
+		cal, err := mockworker.LoadCalibration(*calibration)
+		if err != nil {
+			return err
+		}
+		cfg = mockworker.ApplyCalibration(cfg, cal)
+	}
 
 	w, err := mockworker.New(cfg, clock.System{})
 	if err != nil {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the S2 policy sweep on mock workers and write one result file."""
+"""Run the policy sweep on mock workers and write one result file."""
 
 from __future__ import annotations
 
